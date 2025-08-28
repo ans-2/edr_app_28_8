@@ -1,0 +1,52 @@
+name: edr_app
+description: A cutting-edge AI chatbot powered by GPT with file upload.
+publish_to: "none"
+
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.0.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # State management
+  provider: ^6.1.5
+
+  # Firebase (Auth + Core)
+  firebase_core: ^4.0.0
+  firebase_auth: ^6.0.1
+
+  # Google Sign-In
+  google_sign_in: ^6.2.1
+  sign_in_with_apple: ^7.0.1
+  the_apple_sign_in: ^1.1.1
+
+  # Networking
+  http: ^1.2.1
+
+  # File picking
+  file_picker: ^8.3.7
+
+  # PDF viewing (Syncfusion)
+  syncfusion_flutter_pdfviewer: ^30.2.7
+
+  # Icons
+  cupertino_icons: ^1.0.6
+
+
+  cloud_firestore: ^6.0.0
+
+  cloud_functions: ^6.0.0
+
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^3.0.0
+
+flutter:
+  uses-material-design: true
+  # assets:
+  #   - assets/images/

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CLIENT_ID</key>
+	<string>837909777970-4birsnsqeve6jppep7mtsvcg25n2s411.apps.googleusercontent.com</string>
+	<key>REVERSED_CLIENT_ID</key>
+	<string>com.googleusercontent.apps.837909777970-4birsnsqeve6jppep7mtsvcg25n2s411</string>
+	<key>ANDROID_CLIENT_ID</key>
+	<string>837909777970-2708t1bfhahcd69it9cgmr5amjau7k0q.apps.googleusercontent.com</string>
+	<key>API_KEY</key>
+	<string>AIzaSyBZas9_tmLAVl_ZIdgawI8cURezQOqJtRE</string>
+	<key>GCM_SENDER_ID</key>
+	<string>837909777970</string>
+	<key>PLIST_VERSION</key>
+	<string>1</string>
+	<key>BUNDLE_ID</key>
+	<string>com.llcname.edriosapp</string>
+	<key>PROJECT_ID</key>
+	<string>edr-app-9290c</string>
+	<key>STORAGE_BUCKET</key>
+	<string>edr-app-9290c.firebasestorage.app</string>
+	<key>IS_ADS_ENABLED</key>
+	<false></false>
+	<key>IS_ANALYTICS_ENABLED</key>
+	<false></false>
+	<key>IS_APPINVITE_ENABLED</key>
+	<true></true>
+	<key>IS_GCM_ENABLED</key>
+	<true></true>
+	<key>IS_SIGNIN_ENABLED</key>
+	<true></true>
+	<key>GOOGLE_APP_ID</key>
+	<string>1:837909777970:ios:1c0dbc49d8ef0cabdcf62b</string>
+</dict>
+</plist>

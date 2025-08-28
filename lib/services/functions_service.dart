@@ -1,0 +1,72 @@
+// lib/services/functions_service.dart
+import 'package:cloud_functions/cloud_functions.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+
+class FunctionsService {
+  FunctionsService._();
+  static final FunctionsService _i = FunctionsService._();
+  factory FunctionsService() => _i;
+
+  // Always use your deployed region
+  final FirebaseFunctions _fx =
+      FirebaseFunctions.instanceFor(region: 'us-central1');
+
+  /// Ensure a signed-in user and force-refresh the ID token so callables
+  /// always carry valid auth (prevents UNAUTHENTICATED on first call).
+  Future<void> _ensureAuthFresh() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      throw FirebaseFunctionsException(
+        code: 'unauthenticated',
+        message: 'User not signed in',
+        details: null,
+      );
+    }
+    await user.getIdToken(true);
+  }
+
+  Future<String> createChat({String title = 'New chat'}) async {
+    await _ensureAuthFresh();
+    final callable = _fx.httpsCallable('createChat');
+    final res = await callable.call<Map<String, dynamic>>({'title': title});
+    final data = res.data;
+    final chatId = data['chatId'] as String?;
+    if (chatId == null || chatId.isEmpty) {
+      throw FirebaseFunctionsException(
+        code: 'invalid-response',
+        message: 'createChat: missing chatId in response',
+        details: data,
+      );
+    }
+    return chatId;
+  }
+
+  Future<Map<String, dynamic>> sendMessage({
+    required String chatId,
+    required String text,
+    int filesCount = 0,
+  }) async {
+    await _ensureAuthFresh();
+    final callable = _fx.httpsCallable('sendMessage');
+    final res = await callable.call(<String, dynamic>{
+      'chatId': chatId,
+      'text': text,
+      'filesCount': filesCount,
+    });
+    return Map<String, dynamic>.from(res.data as Map);
+  }
+
+  Future<String> addAssistantMessage({
+    required String chatId,
+    required String text,
+  }) async {
+    await _ensureAuthFresh();
+    final callable = _fx.httpsCallable('addAssistantMessage');
+    final res = await callable.call(<String, dynamic>{
+      'chatId': chatId,
+      'text': text,
+    });
+    final data = res.data as Map<dynamic, dynamic>;
+    return (data['messageId'] as String?) ?? '';
+  }
+}

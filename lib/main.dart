@@ -1,0 +1,65 @@
+// lib/main.dart
+
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'package:firebase_core/firebase_core.dart';
+
+import 'package:edr_app/providers/chat_provider.dart';
+import 'package:edr_app/providers/auth_provider.dart';
+import 'package:edr_app/screens/auth_gate.dart';
+
+import 'firebase_options.dart'; // <-- use generated options
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+
+  // Initialize Firebase with platform-specific options
+  await Firebase.initializeApp(
+    options: DefaultFirebaseOptions.currentPlatform,
+  );
+
+  runApp(const MyApp());
+}
+
+/// The root widget of the application.
+class MyApp extends StatelessWidget {
+  const MyApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MultiProvider(
+      providers: [
+        ChangeNotifierProvider(create: (_) => ChatProvider()),
+        ChangeNotifierProvider(create: (_) => AuthProvider()),
+      ],
+      child: MaterialApp(
+        title: 'AI Chatbot',
+        theme: ThemeData(
+          brightness: Brightness.dark,
+          primaryColor: const Color(0xFF1A1A1A),
+          scaffoldBackgroundColor: const Color(0xFF1A1A1A),
+          appBarTheme: const AppBarTheme(
+            backgroundColor: Color(0xFF1A1A1A),
+            foregroundColor: Colors.white,
+            elevation: 0,
+          ),
+          textTheme: const TextTheme(
+            bodyLarge: TextStyle(color: Colors.white),
+            bodyMedium: TextStyle(color: Colors.white),
+            titleLarge: TextStyle(color: Colors.white),
+            titleMedium: TextStyle(color: Colors.white),
+            labelLarge: TextStyle(color: Colors.white),
+          ),
+          colorScheme: ColorScheme.fromSeed(
+            seedColor: Colors.deepPurple,
+            brightness: Brightness.dark,
+          ).copyWith(
+            secondary: Colors.blueAccent,
+          ),
+          useMaterial3: true,
+        ),
+        home: const AuthGate(),
+      ),
+    );
+  }
+}
