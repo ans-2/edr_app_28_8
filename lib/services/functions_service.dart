@@ -69,4 +69,17 @@ class FunctionsService {
     final data = res.data as Map<dynamic, dynamic>;
     return (data['messageId'] as String?) ?? '';
   }
+
+  /// 🔥 New: Call server-side OpenAI proxy
+  Future<String> callOpenAI({
+    required List<Map<String, dynamic>> messages,
+  }) async {
+    await _ensureAuthFresh();
+    final callable = _fx.httpsCallable('callOpenAI');
+    final res = await callable.call(<String, dynamic>{
+      'messages': messages,
+    });
+    final data = res.data as Map<dynamic, dynamic>;
+    return (data['reply'] as String?) ?? '';
+  }
 }

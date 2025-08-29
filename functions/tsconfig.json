@@ -1,17 +1,15 @@
 {
   "compilerOptions": {
-    "module": "NodeNext",
-    "esModuleInterop": true,
-    "moduleResolution": "nodenext",
-    "noImplicitReturns": true,
-    "noUnusedLocals": true,
+    "target": "ES2021",
+    "module": "commonjs",
+    "lib": ["ES2021", "DOM"],
     "outDir": "lib",
-    "sourceMap": true,
+    "moduleResolution": "node",
+    "esModuleInterop": true,
     "strict": true,
-    "target": "es2017"
+    "sourceMap": true,
+    "skipLibCheck": true
   },
-  "compileOnSave": true,
-  "include": [
-    "src"
-  ]
+  "compileOnSave": false,
+  "include": ["src"]
 }

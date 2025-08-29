@@ -2,8 +2,39 @@
 import * as admin from "firebase-admin";
 import { onCall, HttpsError, CallableRequest } from "firebase-functions/v2/https";
 
+// For legacy Firebase functions:config() support (optional)
+let legacyConfig: any = {};
+try {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  legacyConfig = require("firebase-functions").config?.() ?? {};
+} catch {
+  legacyConfig = {};
+}
+
 admin.initializeApp();
 const db = admin.firestore();
+
+/** Resolve OpenAI runtime config (supports both env and legacy functions:config). */
+function getOpenAIConfig() {
+  const key =
+    process.env.OPENAI_API_KEY ||
+    legacyConfig?.openai?.key;
+
+  const model =
+    process.env.OPENAI_MODEL ||
+    legacyConfig?.openai?.model ||
+    "gpt-4o-mini";
+
+  const systemPrompt =
+    process.env.OPENAI_SYSTEM_PROMPT ||
+    legacyConfig?.openai?.systemprompt ||
+    "You are a helpful assistant.";
+
+  if (!key) {
+    throw new HttpsError("failed-precondition", "Missing OpenAI API key.");
+  }
+  return { key, model, systemPrompt };
+}
 
 /** Return current monthly period key in UTC, e.g. "2025-08". */
 function periodKeyNow(): string {
@@ -266,5 +297,91 @@ export const addAssistantMessage = onCall<AssistantMessageData>(
     );
 
     return { ok: true, messageId: newMsgRef.id };
+  }
+);
+
+/* ---------------------- CALL OPENAI (callable) ---------------------- */
+/**
+ * Accepts either:
+ *  - messages: Array<{ role: 'system'|'user'|'assistant', content: string }>
+ *  - userPrompt: string  (wrapped as a single user message)
+ * Always prepends the server-side system prompt and uses server-side model.
+ */
+type Role = "system" | "user" | "assistant";
+type CallOpenAIData =
+  | { messages?: Array<{ role: Role; content: string }>; userPrompt?: string }
+  | { userPrompt?: string; messages?: Array<{ role: Role; content: string }> };
+type CallOpenAIResult = { ok: true; text: string; model: string };
+
+export const callOpenAI = onCall<CallOpenAIData>(
+  { region: "us-central1", timeoutSeconds: 60, memory: "256MiB" },
+  async (request: CallableRequest<CallOpenAIData>): Promise<CallOpenAIResult> => {
+    const uid = request.auth?.uid;
+    if (!uid) throw new HttpsError("unauthenticated", "Sign-in required");
+
+    const { key, model, systemPrompt } = getOpenAIConfig();
+
+    // Build message list
+    const incoming: Array<{ role: Role; content: string }> = [];
+
+    // Prefer structured messages if provided
+    if (Array.isArray(request.data?.messages) && request.data!.messages!.length > 0) {
+      for (const m of request.data!.messages!) {
+        if (m && typeof m.role === "string" && typeof m.content === "string") {
+          const role = (m.role as string).toLowerCase() as Role;
+          if (role === "system" || role === "user" || role === "assistant") {
+            incoming.push({ role, content: m.content });
+          }
+        }
+      }
+    }
+
+    // Also support a single userPrompt string
+    const userPrompt = (request.data as any)?.userPrompt;
+    if (typeof userPrompt === "string" && userPrompt.trim().length > 0) {
+      incoming.push({ role: "user", content: userPrompt.trim() });
+    }
+
+    if (incoming.length === 0) {
+      throw new HttpsError("invalid-argument", "Provide messages[] or userPrompt.");
+    }
+
+    const messages = [{ role: "system" as Role, content: systemPrompt }, ...incoming];
+
+    try {
+      const resp = await fetch("https://api.openai.com/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${key}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model,
+          messages,
+          max_tokens: 500,
+          temperature: 0.7,
+        }),
+      });
+
+      if (!resp.ok) {
+        const errText = await resp.text().catch(() => "");
+        throw new HttpsError(
+          "internal",
+          `OpenAI error: ${resp.status} ${resp.statusText} ${errText}`.trim()
+        );
+      }
+
+      const data = (await resp.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+
+      const text = data?.choices?.[0]?.message?.content ?? "";
+      if (!text) throw new HttpsError("internal", "No content returned from OpenAI.");
+
+      return { ok: true, text, model };
+    } catch (e: any) {
+      if (e instanceof HttpsError) throw e;
+      throw new HttpsError("internal", `OpenAI call failed: ${e?.message || e}`);
+    }
   }
 );

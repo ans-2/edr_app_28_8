@@ -1,104 +1,109 @@
 // lib/services/openai_service.dart
 
-import 'dart:convert';
-// Removed: import 'dart:typed_data'; // For Uint8List (no longer needed explicitly)
-// IMPORTANT: Adjust the import path to match your project name (edr_app)
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:edr_app/models/chat_message.dart';
-import 'package:http/http.dart' as http; // Make sure http is imported
 
-/// Service class to interact with the OpenAI API.
+/// Service class to interact with OpenAI *via* your Firebase Cloud Function.
+/// - No API key in the client
+/// - Model name and system prompt are hidden server-side
 class OpenAIService {
-  // Replace with your actual OpenAI API Key
-  final String _apiKey = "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";
+  // Use your deployed region (matches your other functions).
+  final FirebaseFunctions _fx =
+      FirebaseFunctions.instanceFor(region: 'us-central1');
 
-  // The base URL for OpenAI's chat completions API
-  final String _baseUrl = "https://api.openai.com/v1/chat/completions";
-
-  /// Sends a list of messages to the OpenAI API and returns the AI's response.
-  ///
-  /// [messages] is a list of ChatMessage objects representing the conversation history.
-  /// This function now supports sending image data for multimodal models.
+  /// Sends the conversation to your callable `callOpenAI` as a messages array
+  /// and returns the assistant's response text.
+  /// Falls back to sending a single `userPrompt` if needed.
   Future<String> getChatCompletion(List<ChatMessage> messages) async {
-    final List<Map<String, dynamic>> apiMessages = [];
+    // Preferred: structured messages array
+    final List<Map<String, String>> payloadMessages = _buildMessages(messages);
 
-    for (var msg in messages) {
-      if (msg.isUserMessage) {
-        // Handle user messages with potential file attachments
-        List<Map<String, dynamic>> contentParts = [
-          {"type": "text", "text": msg.text}
-        ];
-
-        if (msg.filePath != null && msg.fileBytes != null) {
-          // Determine MIME type for image or generic file
-          String mimeType = 'application/octet-stream'; // Default
-          if (msg.filePath!.toLowerCase().endsWith('.png')) {
-            mimeType = 'image/png';
-          } else if (msg.filePath!.toLowerCase().endsWith('.jpg') || msg.filePath!.toLowerCase().endsWith('.jpeg')) {
-            mimeType = 'image/jpeg';
-          } else if (msg.filePath!.toLowerCase().endsWith('.gif')) {
-            mimeType = 'image/gif';
-          } else if (msg.filePath!.toLowerCase().endsWith('.pdf')) {
-            mimeType = 'application/pdf'; // OpenAI Vision API can process PDFs
-          }
-
-          // Encode file bytes to base64
-          String base64File = base64Encode(msg.fileBytes!);
-
-          contentParts.add({
-            "type": "image_url", // For images, use image_url type
-            "image_url": {
-              "url": "data:$mimeType;base64,$base64File",
-              // "detail": "high" // Optional: for higher resolution images
-            },
-          });
-
-          // Add text about relevant and slab pages if provided
-          if (msg.relevantPages != null && msg.relevantPages!.isNotEmpty) {
-            contentParts.add({"type": "text", "text": "Relevant Pages: ${msg.relevantPages}"});
-          }
-          if (msg.slabPages != null && msg.slabPages!.isNotEmpty) {
-            contentParts.add({"type": "text", "text": "Slab Pages: ${msg.slabPages}"});
-          }
-           contentParts.add({"type": "text", "text": "File uploaded: ${msg.filePath}"});
-
-        }
-        apiMessages.add({"role": "user", "content": contentParts});
-      } else {
-        // Handle AI messages
-        apiMessages.add({"role": "assistant", "content": msg.text});
-      }
-    }
+    final HttpsCallable callable = _fx.httpsCallable('callOpenAI');
 
     try {
-      final response = await http.post(
-        Uri.parse(_baseUrl),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $_apiKey',
-        },
-        body: jsonEncode({
-          "model": "gpt-4o-mini", // Using the specified gpt-4o-mini model
-          "messages": apiMessages,
-          "max_tokens": 500, // Increased max tokens for more detailed responses
-          "temperature": 0.7, // Controls randomness (0.0-1.0)
-        }),
-      );
+      final HttpsCallableResult result =
+          await callable.call(<String, dynamic>{'messages': payloadMessages});
 
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        if (data['choices'] != null && data['choices'].isNotEmpty) {
-          return data['choices'][0]['message']['content'];
-        } else {
-          throw Exception('No response choices from API.');
-        }
-      } else {
-        final errorData = jsonDecode(response.body);
-        final errorMessage = errorData['error']['message'] ?? 'Unknown API error';
-        throw Exception('Failed to load response: ${response.statusCode} - $errorMessage');
+      final data = result.data;
+      if (data is Map && data['ok'] == true) {
+        return (data['text'] as String?)?.trim() ?? '';
       }
-    } catch (e) {
-      print('Error in OpenAIService: $e');
-      throw Exception('Failed to connect to OpenAI: $e. Please check your internet connection or API key.');
+      // Unexpected shape → fall back
+    } catch (_) {
+      // Fall through to userPrompt fallback below.
     }
+
+    // Fallback: compact userPrompt string (kept from previous version)
+    final String userPrompt = _composePrompt(messages);
+    final HttpsCallableResult fallback =
+        await callable.call(<String, dynamic>{'userPrompt': userPrompt});
+    final fData = fallback.data;
+    if (fData is Map && fData['ok'] == true) {
+      return (fData['text'] as String?)?.trim() ?? '';
+    }
+    return fData?.toString() ?? '';
+  }
+
+  /// Build a messages array from recent chat messages.
+  /// We keep the content compact and include lightweight hints for attachments.
+  List<Map<String, String>> _buildMessages(List<ChatMessage> messages) {
+    const int maxMessages = 20;
+    final recent =
+        messages.length <= maxMessages ? messages : messages.sublist(messages.length - maxMessages);
+
+    return recent.map((m) {
+      final role = m.isUserMessage ? 'user' : 'assistant';
+
+      final parts = <String>[];
+      if (m.text.isNotEmpty) parts.add(m.text);
+
+      // Light, text-only hints (no bytes sent from client).
+      if (m.filePath != null && m.filePath!.isNotEmpty) {
+        parts.add('(attachment: ${m.filePath})');
+      }
+      if (m.relevantPages != null && m.relevantPages!.isNotEmpty) {
+        parts.add('(relevant pages: ${m.relevantPages})');
+      }
+      if (m.slabPages != null && m.slabPages!.isNotEmpty) {
+        parts.add('(slab pages: ${m.slabPages})');
+      }
+
+      // Keep each message content reasonably small
+      final content = _cap(parts.join('\n'), 4000);
+      return {'role': role, 'content': content};
+    }).toList();
+  }
+
+  /// Previous compact single-string prompt (kept as a safe fallback).
+  String _composePrompt(List<ChatMessage> messages) {
+    const int maxMessages = 20;
+    final recent =
+        messages.length <= maxMessages ? messages : messages.sublist(messages.length - maxMessages);
+
+    final buffer = StringBuffer();
+    buffer.writeln(
+        'Conversation context follows. Lines prefixed with "User:" or "Assistant:".');
+
+    for (final m in recent) {
+      final role = m.isUserMessage ? 'User' : 'Assistant';
+      buffer.writeln('$role: ${m.text}');
+      if (m.filePath != null && m.filePath!.isNotEmpty) {
+        buffer.writeln('$role (attachment): ${m.filePath}');
+      }
+      if (m.relevantPages != null && m.relevantPages!.isNotEmpty) {
+        buffer.writeln('$role (relevant pages): ${m.relevantPages}');
+      }
+      if (m.slabPages != null && m.slabPages!.isNotEmpty) {
+        buffer.writeln('$role (slab pages): ${m.slabPages}');
+      }
+    }
+
+    return _cap(buffer.toString(), 8000);
+  }
+
+  String _cap(String s, int max) {
+    if (s.length <= max) return s;
+    // keep the tail (usually most relevant)
+    return s.substring(s.length - max);
   }
 }

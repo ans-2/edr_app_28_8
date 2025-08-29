@@ -218,11 +218,17 @@ class ChatProvider extends ChangeNotifier {
         filesCount: effectiveFilesCount,
       );
 
-      // 2) Get AI response with your local context
+      // 2) Get AI response with your local context (server-side model & prompt)
       final aiText = await _openAIService.getChatCompletion([
         ..._messages,
         ChatMessage(text: text, isUserMessage: true),
       ]);
+
+      // Guard against blank responses
+      if (aiText.trim().isEmpty) {
+        setError('The assistant returned an empty response. Please try again.');
+        return;
+      }
 
       // 3) Persist assistant message (no quota increment)
       await FunctionsService().addAssistantMessage(
@@ -231,10 +237,12 @@ class ChatProvider extends ChangeNotifier {
       );
     } on FirebaseFunctionsException catch (e) {
       if (e.code == 'resource-exhausted') {
-        setError(
-            'You have reached your monthly limit. Please upgrade your plan.');
+        setError('You have reached your monthly limit. Please upgrade your plan.');
       } else if (e.code == 'unauthenticated') {
         setError('Please sign in again.');
+      } else if (e.code == 'failed-precondition') {
+        // e.g., missing OPENAI_API_KEY env var server-side
+        setError('Service is not fully configured. Please try again later.');
       } else {
         setError('Server error: ${e.message ?? e.code}');
       }
