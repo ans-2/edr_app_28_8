@@ -7,6 +7,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:edr_app/providers/chat_provider.dart';
 import 'package:edr_app/providers/auth_provider.dart';
 import 'package:edr_app/screens/auth_gate.dart';
+import 'package:edr_app/services/purchase_service.dart'; // ← RevenueCat wrapper
 
 import 'firebase_options.dart'; // <-- use generated options
 
@@ -17,6 +18,9 @@ Future<void> main() async {
   await Firebase.initializeApp(
     options: DefaultFirebaseOptions.currentPlatform,
   );
+
+  // Initialize RevenueCat once at startup (we'll logIn(uid) after auth)
+  await PurchaseService.instance.init();
 
   runApp(const MyApp());
 }

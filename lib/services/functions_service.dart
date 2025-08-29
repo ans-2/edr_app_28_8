@@ -70,7 +70,7 @@ class FunctionsService {
     return (data['messageId'] as String?) ?? '';
   }
 
-  /// 🔥 New: Call server-side OpenAI proxy
+  /// 🔥 Server-side OpenAI proxy
   Future<String> callOpenAI({
     required List<Map<String, dynamic>> messages,
   }) async {
@@ -80,6 +80,7 @@ class FunctionsService {
       'messages': messages,
     });
     final data = res.data as Map<dynamic, dynamic>;
-    return (data['reply'] as String?) ?? '';
+    // ⬅️ reads 'text' (matches your cloud function)
+    return (data['text'] as String?) ?? '';
   }
 }

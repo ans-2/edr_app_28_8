@@ -1,6 +1,8 @@
 // functions/src/index.ts
 import * as admin from "firebase-admin";
-import { onCall, HttpsError, CallableRequest } from "firebase-functions/v2/https";
+import { onCall, HttpsError, CallableRequest, onRequest } from "firebase-functions/v2/https";
+import { logger } from "firebase-functions/v2";
+import * as crypto from "crypto";
 
 // For legacy Firebase functions:config() support (optional)
 let legacyConfig: any = {};
@@ -14,6 +16,71 @@ try {
 admin.initializeApp();
 const db = admin.firestore();
 
+/** -------------------- RevenueCat config & helpers -------------------- */
+type Tier = "free" | "plus" | "pro";
+
+/** Read RC config from env or legacy functions:config(). */
+function getRevenueCatConfig() {
+  const authToken =
+    process.env.REVENUECAT_WEBHOOK_AUTH || legacyConfig?.revenuecat?.webhook_auth;
+
+  const signingSecret =
+    process.env.REVENUECAT_SIGNING_SECRET || legacyConfig?.revenuecat?.signing_secret;
+
+  // Secret API key for REST (server only)
+  const secretApiKey =
+    process.env.REVENUECAT_SECRET_API_KEY || legacyConfig?.revenuecat?.secret_api_key;
+
+  // Entitlement IDs → tiers (override if you rename in RC)
+  const ENTITLEMENT_PLUS =
+    process.env.ENTITLEMENT_PLUS || legacyConfig?.revenuecat?.entitlement_plus || "Plus subscription";
+  const ENTITLEMENT_PRO =
+    process.env.ENTITLEMENT_PRO || legacyConfig?.revenuecat?.entitlement_pro || "Pro subscription";
+
+  if (!authToken) {
+    logger.warn("[RevenueCat] REVENUECAT_WEBHOOK_AUTH not set. Webhook will reject.");
+  }
+  return { authToken, signingSecret, secretApiKey, ENTITLEMENT_PLUS, ENTITLEMENT_PRO };
+}
+
+function mapEntitlementsToTier(
+  ids: string[] | null | undefined,
+  cfg: ReturnType<typeof getRevenueCatConfig>
+): Tier {
+  const set = new Set((ids ?? []).map((s) => s?.trim().toLowerCase()).filter(Boolean));
+  if (set.has(cfg.ENTITLEMENT_PRO.toLowerCase())) return "pro";
+  if (set.has(cfg.ENTITLEMENT_PLUS.toLowerCase())) return "plus";
+  return "free";
+}
+
+function pickFirebaseUidFromRC(appUserId: string, aliases?: string[]): string | null {
+  // Best practice: RevenueCat App User ID === Firebase UID.
+  const isAnon = appUserId?.startsWith("$RCAnonymousID");
+  if (!isAnon && appUserId) return appUserId;
+  const candidate = (aliases ?? []).find((a) => !a.startsWith("$RCAnonymousID:"));
+  return candidate ?? null;
+}
+
+function constantTimeEqual(a: string, b: string): boolean {
+  const A = Buffer.from(a);
+  const B = Buffer.from(b);
+  if (A.length !== B.length) return false;
+  return crypto.timingSafeEqual(A, B);
+}
+
+/** Verify optional HMAC signature when provided by RC (Authorization header is primary). */
+function verifyOptionalHmac(rawBody: Buffer | undefined, headerSig: string | undefined, secret: string | undefined): boolean {
+  if (!rawBody || !headerSig || !secret) return true;
+  try {
+    const computed = crypto.createHmac("sha256", secret).update(rawBody).digest("hex");
+    return constantTimeEqual(computed, headerSig.trim());
+  } catch (e) {
+    logger.error("[RevenueCat] HMAC verification error", e);
+    return false;
+  }
+}
+
+/** -------------------- Existing OpenAI config & helpers -------------------- */
 /** Resolve OpenAI runtime config (supports both env and legacy functions:config). */
 function getOpenAIConfig() {
   const key =
@@ -122,6 +189,257 @@ async function getMonthlyLimit(
   const monthlyTotal = Number(legacy.monthlyTotal ?? 20);
   return Number.isFinite(monthlyTotal) ? monthlyTotal : 20;
 }
+
+/** -------------------- RevenueCat → Firebase writers -------------------- */
+async function applyPlanForUser(uid: string, tier: Tier, payload: {
+  entitlement_ids?: string[] | null;
+  store?: string | null;
+  expiration_at_ms?: number | null;
+  type?: string | null;
+  billing_issue?: boolean;
+  app_user_id?: string;
+  rc_event_id?: string;
+}) {
+  const uRef = db.collection("users").doc(uid);
+  const metaRef = uRef.collection("meta").doc("meta");
+
+  const expiresAt = payload.expiration_at_ms ? new Date(payload.expiration_at_ms) : null;
+
+  const planObj = {
+    tier,
+    isActive: tier !== "free",
+    entitlementIds: (payload.entitlement_ids ?? []) as string[],
+    store: (payload.store ?? "unknown").toString().toLowerCase(),
+    expiresAt: expiresAt ? admin.firestore.Timestamp.fromDate(expiresAt) : null,
+    willCancelAt: null as admin.firestore.Timestamp | null,
+    billingIssue: !!payload.billing_issue,
+    source: "revenuecat",
+    rc: {
+      appUserId: payload.app_user_id ?? uid,
+      lastEventId: payload.rc_event_id ?? "",
+      lastEventAt: admin.firestore.FieldValue.serverTimestamp(),
+    },
+  };
+
+  await uRef.set({ plan: tier, planDetails: planObj }, { merge: true });
+  await metaRef.set({ planId: tier }, { merge: true });
+
+  try {
+    const user = await admin.auth().getUser(uid);
+    const existing = user.customClaims || {};
+    if (existing["plan"] !== tier) {
+      await admin.auth().setCustomUserClaims(uid, { ...existing, plan: tier });
+    }
+  } catch (e) {
+    logger.error("[RevenueCat] Failed to set custom claims", { uid, error: e });
+  }
+}
+
+/** Idempotency guard based on RevenueCat event.id */
+async function alreadyProcessed(eventId: string): Promise<boolean> {
+  const doc = await db.collection("webhookEvents").doc(eventId).get();
+  return doc.exists;
+}
+async function markProcessed(eventId: string, summary: Record<string, any>) {
+  await db.collection("webhookEvents").doc(eventId).set(
+    {
+      processedAt: admin.firestore.FieldValue.serverTimestamp(),
+      ...summary,
+    },
+    { merge: true }
+  );
+}
+
+/** -------------------- RevenueCat Webhook (HTTP) -------------------- */
+export const revenuecatWebhook = onRequest(
+  { region: "us-central1", timeoutSeconds: 15, memory: "256MiB" },
+  async (req, res) => {
+    const cfg = getRevenueCatConfig();
+
+    if (req.method !== "POST") {
+      res.status(405).send("Method Not Allowed");
+      return;
+    }
+
+    // Primary: Authorization: Bearer <token>
+    const auth = req.headers.authorization || "";
+    const okAuth =
+      auth.toLowerCase().startsWith("bearer ") &&
+      cfg.authToken &&
+      auth.slice(7).trim() === cfg.authToken.trim();
+    if (!okAuth) {
+      logger.warn("[RevenueCat] Missing/invalid Authorization header.");
+      res.status(401).send("Unauthorized");
+      return;
+    }
+
+    // Optional secondary: HMAC if provided
+    const sigHeader =
+      (req.headers["x-revenuecat-signature"] as string | undefined) ||
+      (req.headers["x-revcat-signature"] as string | undefined);
+    const okHmac = verifyOptionalHmac(req.rawBody as Buffer | undefined, sigHeader, cfg.signingSecret);
+    if (!okHmac) {
+      logger.warn("[RevenueCat] HMAC signature verification failed.");
+      res.status(401).send("Unauthorized");
+      return;
+    }
+
+    const body = req.body as {
+      event?: {
+        id?: string;
+        type?: string;
+        app_user_id?: string;
+        aliases?: string[];
+        entitlement_id?: string | null;
+        entitlement_ids?: string[] | null;
+        expiration_at_ms?: number | null;
+        store?: string | null;
+        environment?: string | null;
+        billing_issues_detected_at?: number | null;
+        cancellation_reason?: string | null;
+      };
+      api_version?: string;
+    };
+
+    const ev = body?.event || {};
+    const eventId = (ev.id || "").toString();
+    if (!eventId) {
+      logger.warn("[RevenueCat] Missing event.id");
+      res.status(400).send("Bad Request");
+      return;
+    }
+
+    if (await alreadyProcessed(eventId)) {
+      res.status(200).send({ ok: true, duplicate: true });
+      return;
+    }
+
+    const rawAppUserId = (ev.app_user_id || "").toString();
+    const uid = pickFirebaseUidFromRC(rawAppUserId, ev.aliases);
+    if (!uid) {
+      await markProcessed(eventId, { status: "skipped_no_uid", app_user_id: rawAppUserId });
+      logger.warn("[RevenueCat] Could not resolve Firebase UID from app_user_id/aliases", {
+        app_user_id: rawAppUserId,
+        aliases: ev.aliases,
+      });
+      res.status(200).send({ ok: true, skipped: "no-uid" });
+      return;
+    }
+
+    const tier = mapEntitlementsToTier(
+      ev.entitlement_ids ?? (ev.entitlement_id ? [ev.entitlement_id] : []),
+      cfg
+    );
+
+    const type = (ev.type || "").toUpperCase();
+    const billingIssue = type === "BILLING_ISSUE";
+    const expired = type === "EXPIRATION";
+
+    const finalTier: Tier = expired ? "free" : tier;
+
+    await applyPlanForUser(uid, finalTier, {
+      entitlement_ids: ev.entitlement_ids ?? (ev.entitlement_id ? [ev.entitlement_id] : []),
+      store: ev.store ?? null,
+      expiration_at_ms: ev.expiration_at_ms ?? null,
+      type,
+      billing_issue: billingIssue,
+      app_user_id: rawAppUserId,
+      rc_event_id: eventId,
+    });
+
+    await markProcessed(eventId, {
+      status: "applied",
+      uid,
+      type,
+      finalTier,
+      env: ev.environment ?? null,
+    });
+
+    res.status(200).send({ ok: true });
+  }
+);
+
+/** -------------------- RevenueCat REST pull (for instant post-purchase sync) -------------------- */
+
+type RCEntitlementInfo = {
+  expires_date?: string | null;
+  product_identifier?: string | null;
+  store?: string | null;
+  unsubscribe_detected_at?: string | null;
+  billing_issues_detected_at?: string | null;
+};
+
+async function fetchRevenueCatSubscriber(appUserId: string, secretApiKey: string) {
+  const url = `https://api.revenuecat.com/v1/subscribers/${encodeURIComponent(appUserId)}`;
+  const resp = await fetch(url, {
+    headers: {
+      Authorization: `Bearer ${secretApiKey}`,
+      "Content-Type": "application/json",
+    },
+  });
+  if (!resp.ok) {
+    const err = await resp.text().catch(() => "");
+    throw new HttpsError("internal", `RevenueCat REST error: ${resp.status} ${resp.statusText} ${err}`.trim());
+  }
+  return (await resp.json()) as {
+    subscriber?: {
+      entitlements?: Record<string, RCEntitlementInfo>;
+      original_app_user_id?: string;
+      aliases?: string[];
+    };
+  };
+}
+
+function activeEntitlementIds(entMap: Record<string, RCEntitlementInfo> | undefined | null): string[] {
+  if (!entMap) return [];
+  const now = Date.now();
+  const active: string[] = [];
+  for (const [name, info] of Object.entries(entMap)) {
+    const exp = info?.expires_date ? Date.parse(info.expires_date) : NaN;
+    // active if no expiry or expiry in future
+    if (!Number.isFinite(exp) || exp > now) {
+      active.push(name);
+    }
+  }
+  return active;
+}
+
+/** Callable: refresh plan immediately after a successful purchase */
+export const refreshPlanFromRevenueCat = onCall<{ }>(
+  { region: "us-central1", timeoutSeconds: 15, memory: "256MiB" },
+  async (request: CallableRequest<{}>) => {
+    const uid = request.auth?.uid;
+    if (!uid) throw new HttpsError("unauthenticated", "Sign-in required");
+
+    const cfg = getRevenueCatConfig();
+    if (!cfg.secretApiKey) {
+      throw new HttpsError("failed-precondition", "Missing REVENUECAT_SECRET_API_KEY");
+    }
+
+    // App User ID == Firebase UID (we logIn(uid) on the client)
+    const data = await fetchRevenueCatSubscriber(uid, cfg.secretApiKey);
+
+    const entIds = activeEntitlementIds(data.subscriber?.entitlements);
+    const tier = mapEntitlementsToTier(entIds, cfg);
+
+    // Choose first active entitlement to enrich payload (optional)
+    const firstEnt = entIds[0];
+    const entInfo = firstEnt ? data.subscriber?.entitlements?.[firstEnt] : undefined;
+    const expMs = entInfo?.expires_date ? Date.parse(entInfo.expires_date) : null;
+
+    await applyPlanForUser(uid, tier, {
+      entitlement_ids: entIds,
+      store: entInfo?.store ?? null,
+      expiration_at_ms: expMs && Number.isFinite(expMs) ? expMs : null,
+      type: "REST_SYNC",
+      billing_issue: !!entInfo?.billing_issues_detected_at,
+      app_user_id: uid,
+      rc_event_id: `rest-${Date.now()}`,
+    });
+
+    return { ok: true, tier, entitlements: entIds };
+  }
+);
 
 /* ---------------------- CREATE CHAT (callable) ---------------------- */
 type CreateChatData = { title?: string };
