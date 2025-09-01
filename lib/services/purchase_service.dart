@@ -24,6 +24,7 @@ class PurchaseService {
   static const String _androidProProductId  = 'your.android.pro.product.id';
 
   bool _configured = false;
+  bool _listenerAttached = false;
 
   Future<void> init() async {
     if (_configured) return;
@@ -36,7 +37,20 @@ class PurchaseService {
 
     await Purchases.configure(config);
     await Purchases.setLogLevel(LogLevel.info);
+
+    // Ensure we react to any entitlement change (renewal, restore, product change, billing fix).
+    _attachCustomerInfoListener();
+
     _configured = true;
+  }
+
+  void _attachCustomerInfoListener() {
+    if (_listenerAttached) return;
+    Purchases.addCustomerInfoUpdateListener((_) async {
+      // Any entitlement change -> ask server to pull from RC and update Firestore/usage.
+      await _refreshPlanFromServer();
+    });
+    _listenerAttached = true;
   }
 
   /// Log RevenueCat in with Firebase UID so webhook/REST can resolve /users/{uid}.
@@ -45,6 +59,8 @@ class PurchaseService {
     try {
       await Purchases.logIn(uid);
       await Purchases.syncPurchases();
+      // Ensure server pulls entitlements and (re)starts cycle if needed.
+      await _refreshPlanFromServer();
     } catch (_) {
       // If login fails, RC will use anonymous ID; webhook/REST won't map to a UID.
     }

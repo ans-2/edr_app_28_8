@@ -18,6 +18,7 @@ const db = admin.firestore();
 
 /** -------------------- RevenueCat config & helpers -------------------- */
 type Tier = "free" | "plus" | "pro";
+const TIER_RANK: Record<Tier, number> = { free: 0, pro: 1, plus: 2 }; // plus > pro > free
 
 /** Read RC config from env or legacy functions:config(). */
 function getRevenueCatConfig() {
@@ -48,8 +49,8 @@ function mapEntitlementsToTier(
   cfg: ReturnType<typeof getRevenueCatConfig>
 ): Tier {
   const set = new Set((ids ?? []).map((s) => s?.trim().toLowerCase()).filter(Boolean));
-  if (set.has(cfg.ENTITLEMENT_PRO.toLowerCase())) return "pro";
   if (set.has(cfg.ENTITLEMENT_PLUS.toLowerCase())) return "plus";
+  if (set.has(cfg.ENTITLEMENT_PRO.toLowerCase())) return "pro";
   return "free";
 }
 
@@ -103,6 +104,7 @@ function getOpenAIConfig() {
   return { key, model, systemPrompt };
 }
 
+/** -------------------- Period helpers -------------------- */
 /** Return current monthly period key in UTC, e.g. "2025-08". */
 function periodKeyNow(): string {
   const now = new Date();
@@ -111,7 +113,26 @@ function periodKeyNow(): string {
   return `${y}-${m}`;
 }
 
-/** Ensure user doc exists with a default plan & monthly usage bucket. */
+/** Build a cycle period key: "planId:YYYY-MM-DDTHH:mm:ssZ" based on cycleStart. */
+function cycleKey(planId: string, start: Date): string {
+  return `${planId}:${start.toISOString()}`;
+}
+
+/** Load limits from /plans/{planId} (messagesPerMonth + filesPerMonth). */
+async function fetchPlanLimits(planId: string): Promise<{ messages: number; files: number; combined: number }> {
+  const planSnap = await db.collection("plans").doc(planId).get();
+  if (!planSnap.exists) {
+    return { messages: 0, files: 0, combined: 0 };
+  }
+  const msgsRaw = planSnap.get("messagesPerMonth");
+  const filesRaw = planSnap.get("filesPerMonth");
+  const messages = Number.isFinite(Number(msgsRaw)) ? Number(msgsRaw) : 0;
+  const files = Number.isFinite(Number(filesRaw)) ? Number(filesRaw) : 0;
+  return { messages, files, combined: Math.max(0, messages + files) };
+}
+
+/** -------------------- User usage scaffolding -------------------- */
+/** Ensure user doc exists. For FREE only: ensure monthly usage bucket. Paid cycles are controlled by RC events. */
 async function ensureUserAndUsage(uid: string): Promise<void> {
   const uRef = db.collection("users").doc(uid);
   const snap = await uRef.get();
@@ -123,30 +144,42 @@ async function ensureUserAndUsage(uid: string): Promise<void> {
     );
   }
 
-  const nowKey = periodKeyNow();
   const fresh = (await uRef.get()).data();
-  const usage = fresh?.usage as
-    | { periodKey: string; messages: number; uploads: number; total: number }
-    | undefined;
+  const plan = (fresh?.plan as string | undefined)?.trim().toLowerCase() as Tier | undefined;
 
-  if (!usage || usage.periodKey !== nowKey) {
-    await uRef.set(
-      {
-        usage: {
-          periodKey: nowKey,
-          messages: 0,
-          uploads: 0,
-          total: 0,
-          periodStart: admin.firestore.FieldValue.serverTimestamp(),
-          periodEnd: null,
+  // Only scaffold monthly buckets for free users
+  if (plan === "free" || !plan) {
+    const nowKey = periodKeyNow();
+    const usage = fresh?.usage as
+      | { periodKey?: string; messages?: number; uploads?: number; total?: number }
+      | undefined;
+    if (!usage || usage.periodKey !== nowKey) {
+      await uRef.set(
+        {
+          usage: {
+            periodKey: nowKey,
+            messages: 0,
+            uploads: 0,
+            total: 0,
+            periodStart: admin.firestore.FieldValue.serverTimestamp(),
+            periodEnd: null,
+            cycleStart: null,
+            cycleEnd: null,
+            limitSnapshot: null,
+            tierAtStart: "free",
+            lastResetReason: "monthly_free",
+          },
         },
-      },
-      { merge: true }
-    );
+        { merge: true }
+      );
+    }
   }
 }
 
-/** Fetch combined monthly limit from /plans/{planId}, or fall back to planLimits.monthlyTotal (or 20). */
+/** Fetch enforced per-period limit.
+ * For paid tiers: prefer usage.limitSnapshot.combined, else /plans/{planId}, else fallback legacy (20).
+ * For free tier: keep legacy or /plans('free') if present.
+ */
 async function getMonthlyLimit(
   uid: string,
   tx?: FirebaseFirestore.Transaction
@@ -155,23 +188,26 @@ async function getMonthlyLimit(
   const metaRef = uRef.collection("meta").doc("meta");
 
   const userSnap = tx ? await tx.get(uRef) : await uRef.get();
+  const userData = userSnap.data() || {};
 
-  // planId from /users/{uid}/meta/meta
+  // If we have a cycle snapshot (paid), use it
+  const usage = (userData["usage"] as any) || {};
+  const limitSnap = usage?.limitSnapshot as { combined?: number } | undefined;
+  if (limitSnap && Number.isFinite(Number(limitSnap.combined))) {
+    return Number(limitSnap.combined);
+  }
+
+  // Else, figure planId and read /plans
   let rawPlanId: string | undefined;
   if (tx) {
     const metaSnap = await tx.get(metaRef);
-    rawPlanId = metaSnap.exists
-      ? (metaSnap.get("planId") as string | undefined)
-      : undefined;
+    rawPlanId = metaSnap.exists ? (metaSnap.get("planId") as string | undefined) : undefined;
   } else {
     const metaSnap = await metaRef.get();
-    rawPlanId = metaSnap.exists
-      ? (metaSnap.get("planId") as string | undefined)
-      : undefined;
+    rawPlanId = metaSnap.exists ? (metaSnap.get("planId") as string | undefined) : undefined;
   }
   const planId = (rawPlanId ?? "free").trim().toLowerCase();
 
-  // /plans/{planId}
   const planRef = db.collection("plans").doc(planId);
   const planSnap = tx ? await tx.get(planRef) : await planRef.get();
 
@@ -188,6 +224,55 @@ async function getMonthlyLimit(
   const legacy = (userSnap.get("planLimits") as { monthlyTotal?: number }) ?? {};
   const monthlyTotal = Number(legacy.monthlyTotal ?? 20);
   return Number.isFinite(monthlyTotal) ? monthlyTotal : 20;
+}
+
+/** Reset helpers */
+async function startPaidCycle(uid: string, planId: Tier, expiresAtMs: number | null, reason: string) {
+  const uRef = db.collection("users").doc(uid);
+  const limits = await fetchPlanLimits(planId);
+  const start = new Date();
+  const cycleEnd =
+    expiresAtMs && Number.isFinite(expiresAtMs) ? admin.firestore.Timestamp.fromMillis(expiresAtMs) : null;
+
+  await uRef.set(
+    {
+      usage: {
+        periodKey: cycleKey(planId, start),
+        messages: 0,
+        uploads: 0,
+        total: 0,
+        cycleStart: admin.firestore.Timestamp.fromDate(start),
+        cycleEnd,
+        limitSnapshot: { ...limits },
+        tierAtStart: planId,
+        lastResetReason: reason,
+      },
+    },
+    { merge: true }
+  );
+}
+
+async function resetToFreeMonthly(uid: string, reason: string) {
+  const uRef = db.collection("users").doc(uid);
+  const nowKey = periodKeyNow();
+  await uRef.set(
+    {
+      usage: {
+        periodKey: nowKey,
+        messages: 0,
+        uploads: 0,
+        total: 0,
+        periodStart: admin.firestore.FieldValue.serverTimestamp(),
+        periodEnd: null,
+        cycleStart: null,
+        cycleEnd: null,
+        limitSnapshot: null,
+        tierAtStart: "free",
+        lastResetReason: reason,
+      },
+    },
+    { merge: true }
+  );
 }
 
 /** -------------------- RevenueCat → Firebase writers -------------------- */
@@ -248,6 +333,60 @@ async function markProcessed(eventId: string, summary: Record<string, any>) {
     },
     { merge: true }
   );
+}
+
+/** Decide and apply cycle reset behavior based on RC event semantics. */
+async function handleCycleTransition(uid: string, prevTier: Tier, nextTier: Tier, expiresAtMs: number | null, typeUpper: string, billingIssue: boolean) {
+  // Billing issue (Option B): restrict immediately, DO NOT reset usage.
+  if (billingIssue) {
+    // Nothing to do here besides the planDetails.billingIssue flag (set in applyPlanForUser).
+    return;
+  }
+
+  // Expiration or free state → reset to free monthly
+  if (typeUpper === "EXPIRATION" || TIER_RANK[nextTier] === TIER_RANK["free"]) {
+    await resetToFreeMonthly(uid, "expiration");
+    return;
+  }
+
+  // Initial purchase / renewal → start new paid cycle now.
+  if (typeUpper === "INITIAL_PURCHASE" || typeUpper === "RENEWAL") {
+    await startPaidCycle(uid, nextTier, expiresAtMs, typeUpper.toLowerCase());
+    return;
+  }
+
+  // Product change → figure upgrade vs downgrade by rank.
+  if (typeUpper === "PRODUCT_CHANGE") {
+    const prevRank = TIER_RANK[prevTier];
+    const nextRank = TIER_RANK[nextTier];
+    if (nextRank > prevRank) {
+      // UPGRADE: grant immediately and reset usage now.
+      await startPaidCycle(uid, nextTier, expiresAtMs, "upgrade");
+    } else if (nextRank < prevRank) {
+      // DOWNGRADE: schedule at boundary (keep entitlements until RC flips).
+      const uRef = db.collection("users").doc(uid);
+      await uRef.set(
+        { planDetails: { willCancelAt: null }, meta: {} },
+        { merge: true }
+      );
+      const metaRef = uRef.collection("meta").doc("meta");
+      await metaRef.set({ willDowngradeTo: nextTier }, { merge: true });
+      // No reset now.
+    }
+    return;
+  }
+
+  // REST_SYNC or other: if tier changed and it's an upgrade, reset; if renewed (expiresAt advanced), also reset.
+  if (typeUpper === "REST_SYNC") {
+    const prevRank = TIER_RANK[prevTier];
+    const nextRank = TIER_RANK[nextTier];
+    if (nextRank > prevRank) {
+      await startPaidCycle(uid, nextTier, expiresAtMs, "upgrade");
+    } else if (nextRank === prevRank && nextTier !== "free") {
+      // If expiry moved forward (renewal), a startPaidCycle is fine.
+      await startPaidCycle(uid, nextTier, expiresAtMs, "renewal_sync");
+    }
+  }
 }
 
 /** -------------------- RevenueCat Webhook (HTTP) -------------------- */
@@ -326,31 +465,46 @@ export const revenuecatWebhook = onRequest(
       return;
     }
 
-    const tier = mapEntitlementsToTier(
+    const cfgTier = mapEntitlementsToTier(
       ev.entitlement_ids ?? (ev.entitlement_id ? [ev.entitlement_id] : []),
       cfg
     );
 
-    const type = (ev.type || "").toUpperCase();
-    const billingIssue = type === "BILLING_ISSUE";
-    const expired = type === "EXPIRATION";
+    const typeUpper = (ev.type || "").toUpperCase();
+    const billingIssue = !!ev.billing_issues_detected_at || typeUpper === "BILLING_ISSUE";
+    const expired = typeUpper === "EXPIRATION";
 
-    const finalTier: Tier = expired ? "free" : tier;
+    // Read previous tier for upgrade/downgrade logic
+    const prevSnap = await db.collection("users").doc(uid).get();
+    const prevTier = ((prevSnap.get("plan") as string) || "free").trim().toLowerCase() as Tier;
 
+    const finalTier: Tier = expired ? "free" : cfgTier;
+
+    // Write plan details (claims, meta)
     await applyPlanForUser(uid, finalTier, {
       entitlement_ids: ev.entitlement_ids ?? (ev.entitlement_id ? [ev.entitlement_id] : []),
       store: ev.store ?? null,
       expiration_at_ms: ev.expiration_at_ms ?? null,
-      type,
+      type: typeUpper,
       billing_issue: billingIssue,
       app_user_id: rawAppUserId,
       rc_event_id: eventId,
     });
 
+    // Apply cycle transitions & resets as needed
+    await handleCycleTransition(
+      uid,
+      prevTier,
+      finalTier,
+      ev.expiration_at_ms ?? null,
+      typeUpper,
+      billingIssue
+    );
+
     await markProcessed(eventId, {
       status: "applied",
       uid,
-      type,
+      type: typeUpper,
       finalTier,
       env: ev.environment ?? null,
     });
@@ -405,7 +559,7 @@ function activeEntitlementIds(entMap: Record<string, RCEntitlementInfo> | undefi
 }
 
 /** Callable: refresh plan immediately after a successful purchase */
-export const refreshPlanFromRevenueCat = onCall<{ }>(
+export const refreshPlanFromRevenueCat = onCall<{}>(
   { region: "us-central1", timeoutSeconds: 15, memory: "256MiB" },
   async (request: CallableRequest<{}>) => {
     const uid = request.auth?.uid;
@@ -420,24 +574,31 @@ export const refreshPlanFromRevenueCat = onCall<{ }>(
     const data = await fetchRevenueCatSubscriber(uid, cfg.secretApiKey);
 
     const entIds = activeEntitlementIds(data.subscriber?.entitlements);
-    const tier = mapEntitlementsToTier(entIds, cfg);
+    const nextTier = mapEntitlementsToTier(entIds, cfg);
 
     // Choose first active entitlement to enrich payload (optional)
     const firstEnt = entIds[0];
     const entInfo = firstEnt ? data.subscriber?.entitlements?.[firstEnt] : undefined;
     const expMs = entInfo?.expires_date ? Date.parse(entInfo.expires_date) : null;
+    const billingIssue = !!entInfo?.billing_issues_detected_at;
 
-    await applyPlanForUser(uid, tier, {
+    // Read previous tier to decide upgrade/downgrade
+    const prevSnap = await db.collection("users").doc(uid).get();
+    const prevTier = ((prevSnap.get("plan") as string) || "free").trim().toLowerCase() as Tier;
+
+    await applyPlanForUser(uid, nextTier, {
       entitlement_ids: entIds,
       store: entInfo?.store ?? null,
       expiration_at_ms: expMs && Number.isFinite(expMs) ? expMs : null,
       type: "REST_SYNC",
-      billing_issue: !!entInfo?.billing_issues_detected_at,
+      billing_issue: billingIssue,
       app_user_id: uid,
       rc_event_id: `rest-${Date.now()}`,
     });
 
-    return { ok: true, tier, entitlements: entIds };
+    await handleCycleTransition(uid, prevTier, nextTier, expMs ?? null, "REST_SYNC", billingIssue);
+
+    return { ok: true, tier: nextTier, entitlements: entIds };
   }
 );
 
@@ -507,34 +668,41 @@ export const sendMessage = onCall<SendMessageData>(
 
     return db.runTransaction(async (tx) => {
       const userDoc = await tx.get(uRef);
+      const userData = userDoc.data() || {};
+      const plan = ((userData["plan"] as string) || "free").trim().toLowerCase() as Tier;
 
-      // plan limit
+      // Block usage on billing issue (Option B) when not free.
+      const billingIssue = !!(userData["planDetails"]?.billingIssue);
+      if (plan !== "free" && billingIssue) {
+        throw new HttpsError("failed-precondition", "Billing issue detected. Please update your payment method.");
+      }
+
+      // plan limit (cycle-aware)
       const monthlyLimit = await getMonthlyLimit(uid, tx);
 
       const usage =
         (userDoc.get("usage") as
-          | { periodKey: string; messages?: number; uploads?: number; total?: number }
+          | { periodKey?: string; messages?: number; uploads?: number; total?: number; cycleEnd?: admin.firestore.Timestamp | null }
           | undefined) ?? undefined;
 
-      const nowKey = periodKeyNow();
-
+      // If paid cycle present and expired, you can optionally block or zero; we rely on RC webhook to flip plan.
       let messages = 0;
       let uploads = 0;
       let total = 0;
-      let periodKey = nowKey;
+      let periodKey = usage?.periodKey || (plan === "free" ? periodKeyNow() : "cycle");
 
-      if (usage && usage.periodKey === nowKey) {
+      if (usage) {
         messages = Number(usage.messages || 0);
         uploads = Number(usage.uploads || 0);
         total = Number(usage.total || 0);
-        periodKey = usage.periodKey;
+        if (typeof usage.periodKey === "string") periodKey = usage.periodKey;
       }
 
       const increment = 1 + filesCount; // message + N uploads in this action
       const newTotal = total + increment;
 
       if (newTotal > monthlyLimit) {
-        throw new HttpsError("resource-exhausted", "Monthly quota exceeded");
+        throw new HttpsError("resource-exhausted", "Quota exceeded for your current period.");
       }
 
       // write user message

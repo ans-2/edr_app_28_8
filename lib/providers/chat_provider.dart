@@ -200,49 +200,71 @@ class ChatProvider extends ChangeNotifier {
       await selectChat(id);
     }
 
+    // Local-only UI counters (no longer used by Usage screen, but harmless)
     _userMessageCount++;
     if (filePath != null && fileBytes != null) _fileUploadCount++;
 
     _isLoading = true;
     notifyListeners();
 
+    // ---- 1) Server-side quota & write user message (separate try/catch) ----
     try {
       final effectiveFilesCount = (filesCount > 0)
           ? filesCount
           : ((filePath != null && fileBytes != null) ? 1 : 0);
 
-      // 1) Server-side quota + write user message
       await FunctionsService().sendMessage(
         chatId: _currentChatId!,
         text: text,
         filesCount: effectiveFilesCount,
       );
+    } on FirebaseFunctionsException catch (e) {
+      // Quota / auth / billing issue errors come from sendMessage()
+      if (e.code == 'resource-exhausted') {
+        setError('You have reached your period limit. Please upgrade your plan.');
+      } else if (e.code == 'failed-precondition') {
+        // Our backend uses this for billing issues (Option B)
+        setError('Billing issue detected. Please update your payment method to continue.');
+      } else if (e.code == 'unauthenticated') {
+        setError('Please sign in again.');
+      } else {
+        setError('Server error: ${e.message ?? e.code}');
+      }
+      _isLoading = false;
+      notifyListeners();
+      return; // do not proceed to OpenAI call if send failed
+    } catch (e) {
+      setError("Failed to send your message: ${e.toString()}");
+      _isLoading = false;
+      notifyListeners();
+      return;
+    }
 
-      // 2) Get AI response with your local context (server-side model & prompt)
+    // ---- 2) Get AI response & persist assistant message ----
+    try {
       final aiText = await _openAIService.getChatCompletion([
         ..._messages,
         ChatMessage(text: text, isUserMessage: true),
       ]);
 
-      // Guard against blank responses
       if (aiText.trim().isEmpty) {
         setError('The assistant returned an empty response. Please try again.');
+        _isLoading = false;
+        notifyListeners();
         return;
       }
 
-      // 3) Persist assistant message (no quota increment)
       await FunctionsService().addAssistantMessage(
         chatId: _currentChatId!,
         text: aiText,
       );
     } on FirebaseFunctionsException catch (e) {
-      if (e.code == 'resource-exhausted') {
-        setError('You have reached your monthly limit. Please upgrade your plan.');
+      // Errors here are from callOpenAI/addAssistantMessage
+      if (e.code == 'failed-precondition') {
+        // e.g., missing OPENAI_API_KEY on the server
+        setError('Service is not fully configured. Please try again later.');
       } else if (e.code == 'unauthenticated') {
         setError('Please sign in again.');
-      } else if (e.code == 'failed-precondition') {
-        // e.g., missing OPENAI_API_KEY env var server-side
-        setError('Service is not fully configured. Please try again later.');
       } else {
         setError('Server error: ${e.message ?? e.code}');
       }

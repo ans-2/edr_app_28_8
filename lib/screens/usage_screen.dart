@@ -1,10 +1,8 @@
 // lib/screens/usage_screen.dart
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
-import 'package:edr_app/providers/chat_provider.dart';
 import 'package:edr_app/services/purchase_service.dart';
 
 class UsageScreen extends StatelessWidget {
@@ -14,7 +12,7 @@ class UsageScreen extends StatelessWidget {
   static const String supportEmail = 'support@yourdomain.com';
   static const String whatsAppNumber = '+1234567890';
 
-  // Limits just for display; your server enforces the real usage.
+  // Fallback display limits if server snapshot fields are absent.
   static const Map<String, int> _messageLimits = {
     'free': 20,
     'plus': 60,
@@ -29,7 +27,6 @@ class UsageScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final chatProvider = Provider.of<ChatProvider>(context);
     final user = FirebaseAuth.instance.currentUser;
 
     return Scaffold(
@@ -56,28 +53,49 @@ class UsageScreen extends StatelessWidget {
                   .doc(user.uid)
                   .snapshots(),
               builder: (context, snap) {
-                // Resolve current plan (server truth)
-                String tier = 'free';
-                if (snap.hasData && snap.data!.exists) {
-                  final data = snap.data!.data()!;
-                  final direct =
-                      (data['plan'] as String?)?.trim().toLowerCase();
-                  tier = direct ??
-                      (data['meta'] != null
-                          ? (((data['meta'] as Map?)?['meta'] as Map?)?['planId']
-                                  as String?)
-                              ?.trim()
-                              .toLowerCase() ??
-                              'free'
-                          : 'free');
+                if (snap.connectionState == ConnectionState.waiting) {
+                  return const _CenteredMsg('Loading usage...');
+                }
+                if (snap.hasError) {
+                  return _CenteredMsg('Error: ${snap.error}');
+                }
+                if (!snap.hasData || !snap.data!.exists) {
+                  return const _CenteredMsg('No usage data yet.');
                 }
 
-                final msgLimit = _messageLimits[tier] ?? 0;
-                final fileLimit = _fileUploadLimits[tier] ?? 0;
+                final data = snap.data!.data()!;
+                // ---- Plan resolution (server truth) ----
+                String tier = ((data['plan'] as String?) ?? 'free').trim().toLowerCase();
+                if (tier.isEmpty) tier = 'free';
+
+                final planDetails = (data['planDetails'] as Map?) ?? {};
+                final billingIssue = (planDetails['billingIssue'] as bool?) ?? false;
+                final expiresAtTs = planDetails['expiresAt']; // Firestore Timestamp or null
+
+                // ---- Usage bucket (server counters + optional snapshot limits) ----
+                final usage = (data['usage'] as Map?) ?? {};
+                final int messagesUsed = _asInt(usage['messages']);
+                final int filesUsed = _asInt(usage['uploads']);
+
+                // Prefer server-provided per-channel limits if present.
+                // Accept either explicit fields or a single combined snapshot map.
+                final snapshotMap = (usage['limitSnapshot'] as Map?) ?? {};
+                final int? serverMsgLimit = _tryInt(
+                  usage['messagesLimit'] ?? snapshotMap['messages'],
+                );
+                final int? serverFileLimit = _tryInt(
+                  usage['filesLimit'] ?? snapshotMap['files'],
+                );
+
+                final int msgLimit = serverMsgLimit ?? (_messageLimits[tier] ?? 0);
+                final int fileLimit = serverFileLimit ?? (_fileUploadLimits[tier] ?? 0);
+
+                // ---- Cycle window (supports new cycleStart/cycleEnd, falls back to periodStart/periodEnd) ----
+                final cycleStart = usage['cycleStart'] ?? usage['periodStart'];
+                final cycleEnd = usage['cycleEnd'] ?? usage['periodEnd'];
 
                 return SingleChildScrollView(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -108,15 +126,29 @@ class UsageScreen extends StatelessWidget {
                                 letterSpacing: 0.5,
                               ),
                             ),
-                            const Divider(
-                                color: Colors.white10,
-                                height: 24,
-                                thickness: 1),
+                            if (billingIssue)
+                              const Padding(
+                                padding: EdgeInsets.only(top: 6.0),
+                                child: Text(
+                                  '⚠️ Billing issue detected — limits may be restricted until resolved.',
+                                  style: TextStyle(color: Colors.orangeAccent, fontSize: 13),
+                                ),
+                              ),
+                            if (cycleStart != null || cycleEnd != null || expiresAtTs != null)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 8.0),
+                                child: _CycleInfoRow(
+                                  start: _tryTimestampAsDate(cycleStart),
+                                  end: _tryTimestampAsDate(cycleEnd),
+                                  renews: _tryTimestampAsDate(expiresAtTs),
+                                ),
+                              ),
+                            const Divider(color: Colors.white10, height: 24, thickness: 1),
                             _buildStatRow(
                               context,
                               icon: Icons.chat_bubble_outline_rounded,
                               label: 'Messages Sent',
-                              currentValue: chatProvider.userMessageCount,
+                              currentValue: messagesUsed,
                               limit: msgLimit,
                             ),
                             const SizedBox(height: 16),
@@ -124,7 +156,7 @@ class UsageScreen extends StatelessWidget {
                               context,
                               icon: Icons.upload_file_rounded,
                               label: 'Files Uploaded',
-                              currentValue: chatProvider.fileUploadCount,
+                              currentValue: filesUsed,
                               limit: fileLimit,
                             ),
                           ],
@@ -144,14 +176,14 @@ class UsageScreen extends StatelessWidget {
                           _fileLimitText(_fileUploadLimits['free']),
                           'Basic AI features',
                         ],
-                        buttonText:
-                            tier == 'free' ? 'Current Plan' : 'Select',
+                        buttonText: tier == 'free' ? 'Current Plan' : 'Select',
                         buttonColor: Colors.grey,
                         onPressed: () => _showSnack(
-                            context,
-                            tier == 'free'
-                                ? 'You\'re already on Free.'
-                                : 'Switching handled by server.'),
+                          context,
+                          tier == 'free'
+                              ? 'You\'re already on Free.'
+                              : 'Switching handled by server.',
+                        ),
                         isCurrentPlan: tier == 'free',
                       ),
                       const SizedBox(height: 24),
@@ -167,16 +199,15 @@ class UsageScreen extends StatelessWidget {
                           'Advanced AI features',
                           'Priority support',
                         ],
-                        buttonText:
-                            tier == 'plus' ? 'Current Plan' : 'Buy Plus',
-                        buttonColor:
-                            const Color.fromARGB(255, 255, 255, 255),
+                        buttonText: tier == 'plus' ? 'Current Plan' : 'Buy Plus',
+                        buttonColor: const Color.fromARGB(255, 255, 255, 255),
                         onPressed: () async {
                           try {
                             await PurchaseService.instance.purchasePlus();
                             _showSnack(
-                                context,
-                                'Purchase started. Your plan updates automatically after confirmation.');
+                              context,
+                              'Purchase started. Your plan updates automatically after confirmation.',
+                            );
                           } catch (e) {
                             _showSnack(context, 'Purchase failed: $e');
                           }
@@ -196,16 +227,15 @@ class UsageScreen extends StatelessWidget {
                           'Dedicated support',
                           'Advanced analytics',
                         ],
-                        buttonText:
-                            tier == 'pro' ? 'Current Plan' : 'Buy Pro',
-                        buttonColor:
-                            const Color.fromARGB(255, 255, 255, 255),
+                        buttonText: tier == 'pro' ? 'Current Plan' : 'Buy Pro',
+                        buttonColor: const Color.fromARGB(255, 255, 255, 255),
                         onPressed: () async {
                           try {
                             await PurchaseService.instance.purchasePro();
                             _showSnack(
-                                context,
-                                'Purchase started. Your plan updates automatically after confirmation.');
+                              context,
+                              'Purchase started. Your plan updates automatically after confirmation.',
+                            );
                           } catch (e) {
                             _showSnack(context, 'Purchase failed: $e');
                           }
@@ -249,6 +279,37 @@ class UsageScreen extends StatelessWidget {
       ..showSnackBar(SnackBar(content: Text(msg)));
   }
 
+  static int _asInt(dynamic v) {
+    if (v is int) return v;
+    if (v is num) return v.toInt();
+    return 0;
+    }
+
+  static int? _tryInt(dynamic v) {
+    if (v == null) return null;
+    if (v is int) return v;
+    if (v is num) return v.toInt();
+    return int.tryParse('$v');
+  }
+
+  static DateTime? _tryTimestampAsDate(dynamic ts) {
+    // Supports Firestore Timestamp or raw millis/ISO strings.
+    try {
+      if (ts == null) return null;
+      // Firestore Timestamp has toDate()
+      final toDate = (ts as dynamic).toDate?.call();
+      if (toDate is DateTime) return toDate;
+      if (ts is int) return DateTime.fromMillisecondsSinceEpoch(ts);
+      if (ts is String) {
+        final parsed = DateTime.tryParse(ts);
+        return parsed;
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Widget _buildSectionTitle(String title) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12.0),
@@ -272,8 +333,7 @@ class UsageScreen extends StatelessWidget {
     required int limit,
   }) {
     final String displayLimit = limit == -1 ? 'Unlimited' : '$limit';
-    final double progress =
-        limit == -1 || limit == 0 ? 0 : currentValue / limit;
+    final double progress = limit == -1 || limit == 0 ? 0 : currentValue / limit;
     final Color progressColor =
         progress > 0.8 ? Colors.redAccent : Colors.blueAccent;
 
@@ -328,8 +388,7 @@ class UsageScreen extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(24.0),
       decoration: BoxDecoration(
-        color:
-            isCurrentPlan ? const Color(0xFF2C2C2C) : const Color(0xFF1F1F1F),
+        color: isCurrentPlan ? const Color(0xFF2C2C2C) : const Color(0xFF1F1F1F),
         borderRadius: BorderRadius.circular(18.0),
         border: isCurrentPlan
             ? Border.all(color: buttonColor, width: 2.0)
@@ -379,9 +438,10 @@ class UsageScreen extends StatelessWidget {
                             child: Text(
                               f,
                               style: const TextStyle(
-                                  color: Colors.white70,
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w400),
+                                color: Colors.white70,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w400,
+                              ),
                             ),
                           ),
                         ],
@@ -400,8 +460,7 @@ class UsageScreen extends StatelessWidget {
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12.0),
                 ),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 40, vertical: 16),
+                padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 16),
                 elevation: isCurrentPlan ? 0 : 5,
                 side: isCurrentPlan
                     ? BorderSide(color: buttonColor, width: 1.5)
@@ -463,8 +522,7 @@ class UsageScreen extends StatelessWidget {
             runSpacing: 12,
             children: [
               OutlinedButton.icon(
-                onPressed: () =>
-                    _showSnack(context, 'Compose email to $supportEmail'),
+                onPressed: () => _showSnack(context, 'Compose email to $supportEmail'),
                 icon: const Icon(Icons.email_outlined),
                 label: Text(supportEmail),
                 style: OutlinedButton.styleFrom(
@@ -473,8 +531,7 @@ class UsageScreen extends StatelessWidget {
                 ),
               ),
               OutlinedButton.icon(
-                onPressed: () =>
-                    _showSnack(context, 'Open WhatsApp: $whatsAppNumber'),
+                onPressed: () => _showSnack(context, 'Open WhatsApp: $whatsAppNumber'),
                 icon: const Icon(Icons.chat_bubble_outline),
                 label: Text(whatsAppNumber),
                 style: OutlinedButton.styleFrom(
@@ -503,4 +560,39 @@ class _CenteredMsg extends StatelessWidget {
       ),
     );
   }
+}
+
+class _CycleInfoRow extends StatelessWidget {
+  final DateTime? start;
+  final DateTime? end;
+  final DateTime? renews;
+
+  const _CycleInfoRow({this.start, this.end, this.renews});
+
+  @override
+  Widget build(BuildContext context) {
+    final items = <String>[];
+    if (start != null || end != null) {
+      final s = start != null ? _fmt(start!) : '—';
+      final e = end != null ? _fmt(end!) : '—';
+      items.add('Cycle: $s → $e');
+    }
+    if (renews != null) {
+      items.add('Renews: ${_fmt(renews!)}');
+    }
+
+    if (items.isEmpty) return const SizedBox.shrink();
+
+    return Text(
+      items.join('   •   '),
+      style: const TextStyle(color: Colors.white70, fontSize: 13),
+    );
+  }
+
+  String _fmt(DateTime d) {
+    // Compact UTC-like date (no locale deps).
+    return '${d.year}-${_pad2(d.month)}-${_pad2(d.day)}';
+  }
+
+  String _pad2(int n) => n < 10 ? '0$n' : '$n';
 }
