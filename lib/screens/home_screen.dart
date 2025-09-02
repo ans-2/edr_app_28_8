@@ -1,12 +1,15 @@
 // lib/screens/home_screen.dart
 
 import 'package:flutter/material.dart';
+import 'package:curved_navigation_bar/curved_navigation_bar.dart';
+
 import 'package:edr_app/screens/upload_screen.dart';
 import 'package:edr_app/screens/chat_screen.dart';
 import 'package:edr_app/screens/usage_screen.dart';
 import 'package:edr_app/screens/profile_screen.dart';
 
-/// The main scaffold for the application, providing a bottom navigation bar.
+/// Main scaffold with a curved bottom navigation bar that matches the app's
+/// black/white look (dark bar, white bump, black selected icon, white others).
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -17,75 +20,49 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   int _selectedIndex = 0;
 
-  // Define color constants for the navigation bar, keeping your original colors
-  static const Color _navBarBackground = Color(0xFF1F1F1F);
-  static const Color _navBarSelectedItem = Colors.white; // Keeping white as this was your last direct instruction on color
-  static const Color _navBarUnselectedItem = Color(0xFF808080);
+  // Palette to match your screenshot
+  static const Color _screenBackdrop = Colors.black;           // page background
+  static const Color _barColor = Color(0xFF1F1F1F);            // dark grey pill
+  static const Color _bumpColor = Colors.white;                // selected bump
+  static const Color _iconUnselected = Colors.white70;         // icons on dark
+  static const Color _iconSelected = Colors.black;             // icon on white
 
-  // Keep these as static const to ensure the same widget instances are reused
-  // by IndexedStack, allowing it to correctly preserve their states.
-  static const List<Widget> _widgetOptions = <Widget>[
+  // Keep page state alive with IndexedStack
+  static const List<Widget> _pages = <Widget>[
     UploadScreen(),
     ChatScreen(),
     UsageScreen(),
     ProfileScreen(),
   ];
 
-  void _onItemTapped(int index) {
-    setState(() {
-      _selectedIndex = index;
-    });
-  }
+  final GlobalKey<CurvedNavigationBarState> _bottomNavKey =
+      GlobalKey<CurvedNavigationBarState>();
 
   @override
   Widget build(BuildContext context) {
+    // Build icons with dynamic colors so the selected one is black on white.
+    List<Widget> _navItems(int selected) => <Widget>[
+          Icon(Icons.cloud_upload, size: 30, color: selected == 0 ? const Color.fromARGB(255, 255, 255, 255) : const Color.fromARGB(179, 255, 255, 255)),
+          Icon(Icons.forum,        size: 30, color: selected == 1 ? const Color.fromARGB(255, 255, 255, 255) : const Color.fromARGB(179, 255, 255, 255)),
+          Icon(Icons.bar_chart,    size: 30, color: selected == 2 ? const Color.fromARGB(255, 255, 255, 255) : const Color.fromARGB(179, 255, 255, 255)),
+          Icon(Icons.person,       size: 30, color: selected == 3 ? const Color.fromARGB(255, 255, 255, 255) : const Color.fromARGB(179, 255, 255, 255)),
+        ];
+
     return Scaffold(
-      body: IndexedStack(
+      extendBody: true, // lets the bar float nicely over the black bg
+      backgroundColor: _screenBackdrop,
+      body: IndexedStack(index: _selectedIndex, children: _pages),
+      bottomNavigationBar: CurvedNavigationBar(
+        key: _bottomNavKey,
         index: _selectedIndex,
-        children: _widgetOptions,
-      ),
-      bottomNavigationBar: Container(
-        decoration: BoxDecoration(
-          color: _navBarBackground,
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.5),
-              spreadRadius: 0,
-              blurRadius: 10,
-              offset: const Offset(0, -3),
-            ),
-          ],
-        ),
-        child: BottomNavigationBar(
-          items: const <BottomNavigationBarItem>[
-            BottomNavigationBarItem(
-              icon: Icon(Icons.cloud_upload), // Changed from Icons.upload_file to a solid cloud upload
-              label: 'Upload',
-            ),
-            BottomNavigationBarItem(
-              icon: Icon(Icons.forum), // Changed from Icons.chat_bubble_outline to a solid forum icon
-              label: 'Chat',
-            ),
-            BottomNavigationBarItem(
-              icon: Icon(Icons.bar_chart), // Changed from Icons.analytics_outlined to a solid bar chart icon
-              label: 'Usage',
-            ),
-            BottomNavigationBarItem(
-              icon: Icon(Icons.person), // Changed from Icons.person_outline to a solid person icon
-              label: 'Profile',
-            ),
-          ],
-          currentIndex: _selectedIndex,
-          selectedItemColor: _navBarSelectedItem,
-          unselectedItemColor: _navBarUnselectedItem,
-          onTap: _onItemTapped,
-          backgroundColor: _navBarBackground, // Using the defined background color
-          elevation: 0,
-          type: BottomNavigationBarType.fixed,
-          // Keeping previous label styles as you only asked to change icons
-          selectedLabelStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-          unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.w400, fontSize: 12),
-        ),
+        height: 75.0,
+        items: _navItems(_selectedIndex),
+        color: Colors.white.withOpacity(0.1),                     // dark pill color
+        buttonBackgroundColor: Colors.white.withOpacity(0.00),    // white bump
+        backgroundColor: _screenBackdrop,     // full black behind
+        animationCurve: Curves.easeInOut,
+        animationDuration: const Duration(milliseconds: 400),
+        onTap: (index) => setState(() => _selectedIndex = index),
       ),
     );
   }
