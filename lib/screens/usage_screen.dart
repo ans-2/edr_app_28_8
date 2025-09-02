@@ -8,23 +8,6 @@ import 'package:edr_app/services/purchase_service.dart';
 class UsageScreen extends StatelessWidget {
   const UsageScreen({super.key});
 
-  // Contact options for the Custom card
-  static const String supportEmail = 'support@yourdomain.com';
-  static const String whatsAppNumber = '+1234567890';
-
-  // Fallback display limits if server snapshot fields are absent.
-  static const Map<String, int> _messageLimits = {
-    'free': 20,
-    'plus': 60,
-    'pro': 200,
-  };
-
-  static const Map<String, int> _fileUploadLimits = {
-    'free': 5,
-    'plus': 20,
-    'pro': 70,
-  };
-
   @override
   Widget build(BuildContext context) {
     final user = FirebaseAuth.instance.currentUser;
@@ -64,198 +47,299 @@ class UsageScreen extends StatelessWidget {
                 }
 
                 final data = snap.data!.data()!;
-                // ---- Plan resolution (server truth) ----
                 String tier = ((data['plan'] as String?) ?? 'free').trim().toLowerCase();
                 if (tier.isEmpty) tier = 'free';
 
                 final planDetails = (data['planDetails'] as Map?) ?? {};
                 final billingIssue = (planDetails['billingIssue'] as bool?) ?? false;
-                final expiresAtTs = planDetails['expiresAt']; // Firestore Timestamp or null
+                final expiresAtTs = planDetails['expiresAt'];
 
-                // ---- Usage bucket (server counters + optional snapshot limits) ----
                 final usage = (data['usage'] as Map?) ?? {};
                 final int messagesUsed = _asInt(usage['messages']);
                 final int filesUsed = _asInt(usage['uploads']);
 
-                // Prefer server-provided per-channel limits if present.
-                // Accept either explicit fields or a single combined snapshot map.
+                // Prefer server snapshot limits if present (paid cycles set these).
                 final snapshotMap = (usage['limitSnapshot'] as Map?) ?? {};
-                final int? serverMsgLimit = _tryInt(
-                  usage['messagesLimit'] ?? snapshotMap['messages'],
-                );
-                final int? serverFileLimit = _tryInt(
-                  usage['filesLimit'] ?? snapshotMap['files'],
-                );
+                final int? snapMsgLimit = _tryInt(snapshotMap['messages']);
+                final int? snapFileLimit = _tryInt(snapshotMap['files']);
 
-                final int msgLimit = serverMsgLimit ?? (_messageLimits[tier] ?? 0);
-                final int fileLimit = serverFileLimit ?? (_fileUploadLimits[tier] ?? 0);
+                // If no snapshot (e.g., free plan), read /plans/{tier} to show limits.
+                return FutureBuilder<_PlanLimitsBundle>(
+                  future: _loadPlanLimitsBundle(tier),
+                  builder: (context, planSnap) {
+                    final bundle = planSnap.data;
+                    final plus = bundle?.plus;
+                    final pro = bundle?.pro;
+                    final free = bundle?.free;
 
-                // ---- Cycle window (supports new cycleStart/cycleEnd, falls back to periodStart/periodEnd) ----
-                final cycleStart = usage['cycleStart'] ?? usage['periodStart'];
-                final cycleEnd = usage['cycleEnd'] ?? usage['periodEnd'];
+                    final int msgLimit = snapMsgLimit ??
+                        (tier == 'plus'
+                            ? (plus?.messages ?? 0)
+                            : tier == 'pro'
+                                ? (pro?.messages ?? 0)
+                                : (free?.messages ?? 0));
+                    final int fileLimit = snapFileLimit ??
+                        (tier == 'plus'
+                            ? (plus?.files ?? 0)
+                            : tier == 'pro'
+                                ? (pro?.files ?? 0)
+                                : (free?.files ?? 0));
 
-                return SingleChildScrollView(
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _buildSectionTitle('Your Usage'),
-                      Container(
-                        padding: const EdgeInsets.all(24.0),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF1F1F1F),
-                          borderRadius: BorderRadius.circular(18.0),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withOpacity(0.4),
-                              spreadRadius: 2,
-                              blurRadius: 10,
-                              offset: const Offset(0, 5),
-                            ),
-                          ],
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Current Plan: ${_prettyPlan(tier)}',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 18,
-                                fontWeight: FontWeight.w600,
-                                letterSpacing: 0.5,
-                              ),
-                            ),
-                            if (billingIssue)
-                              const Padding(
-                                padding: EdgeInsets.only(top: 6.0),
-                                child: Text(
-                                  '⚠️ Billing issue detected — limits may be restricted until resolved.',
-                                  style: TextStyle(color: Colors.orangeAccent, fontSize: 13),
+                    // Cycle window (supports new cycleStart/cycleEnd, falls back to periodStart/periodEnd)
+                    final cycleStart = usage['cycleStart'] ?? usage['periodStart'];
+                    final cycleEnd = usage['cycleEnd'] ?? usage['periodEnd'];
+
+                    return SingleChildScrollView(
+                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _buildSectionTitle('Your Usage'),
+                          Container(
+                            padding: const EdgeInsets.all(24.0),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF1F1F1F),
+                              borderRadius: BorderRadius.circular(18.0),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withOpacity(0.4),
+                                  spreadRadius: 2,
+                                  blurRadius: 10,
+                                  offset: const Offset(0, 5),
                                 ),
-                              ),
-                            if (cycleStart != null || cycleEnd != null || expiresAtTs != null)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 8.0),
-                                child: _CycleInfoRow(
-                                  start: _tryTimestampAsDate(cycleStart),
-                                  end: _tryTimestampAsDate(cycleEnd),
-                                  renews: _tryTimestampAsDate(expiresAtTs),
+                              ],
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Current Plan: ${_prettyPlan(tier)}',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.w600,
+                                    letterSpacing: 0.5,
+                                  ),
                                 ),
-                              ),
-                            const Divider(color: Colors.white10, height: 24, thickness: 1),
-                            _buildStatRow(
-                              context,
-                              icon: Icons.chat_bubble_outline_rounded,
-                              label: 'Messages Sent',
-                              currentValue: messagesUsed,
-                              limit: msgLimit,
+                                if (billingIssue)
+                                  const Padding(
+                                    padding: EdgeInsets.only(top: 6.0),
+                                    child: Text(
+                                      '⚠️ Billing issue detected — limits may be restricted until resolved.',
+                                      style: TextStyle(color: Colors.orangeAccent, fontSize: 13),
+                                    ),
+                                  ),
+                                if (cycleStart != null || cycleEnd != null || expiresAtTs != null)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 8.0),
+                                    child: _CycleInfoRow(
+                                      start: _tryTimestampAsDate(cycleStart),
+                                      end: _tryTimestampAsDate(cycleEnd),
+                                      renews: _tryTimestampAsDate(expiresAtTs),
+                                    ),
+                                  ),
+                                const Divider(color: Colors.white10, height: 24, thickness: 1),
+                                _buildStatRow(
+                                  context,
+                                  icon: Icons.chat_bubble_outline_rounded,
+                                  label: 'Messages Sent',
+                                  currentValue: messagesUsed,
+                                  limit: msgLimit,
+                                ),
+                                const SizedBox(height: 16),
+                                _buildStatRow(
+                                  context,
+                                  icon: Icons.upload_file_rounded,
+                                  label: 'Files Uploaded',
+                                  currentValue: filesUsed,
+                                  limit: fileLimit,
+                                ),
+                                const SizedBox(height: 16),
+                                Center(
+                                  child: ElevatedButton(
+                                    onPressed: () {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(content: Text('Scroll down to see offers')),
+                                      );
+                                    },
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: Colors.white,
+                                      foregroundColor: Colors.black,
+                                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                      elevation: 0,
+                                    ),
+                                    child: const Text(
+                                      'See all offers',
+                                      style: TextStyle(fontWeight: FontWeight.w600),
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
-                            const SizedBox(height: 16),
-                            _buildStatRow(
-                              context,
-                              icon: Icons.upload_file_rounded,
-                              label: 'Files Uploaded',
-                              currentValue: filesUsed,
-                              limit: fileLimit,
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 32),
+                          ),
+                          const SizedBox(height: 32),
 
-                      _buildSectionTitle('Explore Plans'),
+                          _buildSectionTitle('Pricing Plans'),
 
-                      // Free
-                      _buildPricingPlanCard(
-                        context,
-                        planName: 'Free',
-                        price: '€0/month',
-                        features: [
-                          _limitText(_messageLimits['free']),
-                          _fileLimitText(_fileUploadLimits['free']),
-                          'Basic AI features',
+                          // ---------- First row: Free & Pro side-by-side ----------
+                          LayoutBuilder(
+                            builder: (context, constraints) {
+                              final bool isNarrow = constraints.maxWidth < 680;
+
+                              final freeMsg = free?.messages;
+                              final freeFiles = free?.files;
+                              final proMsg = pro?.messages;
+                              final proFiles = pro?.files;
+                              final plusMsg = plus?.messages;
+                              final plusFiles = plus?.files;
+
+                              final freeFeatures = [
+                                _limitText(freeMsg),
+                                _fileLimitText(freeFiles),
+                                'Basic AI features',
+                                'Community support',
+                              ];
+                              final proFeatures = [
+                                _limitText(proMsg, suffix: ' / week'),
+                                _fileLimitText(proFiles, suffix: ' / week'),
+                                'Advanced AI features',
+                                'Priority support',
+                              ];
+                              final plusFeatures = [
+                                _limitText(plusMsg, suffix: ' / month'),
+                                _fileLimitText(plusFiles, suffix: ' / month'),
+                                'Extra AI capabilities',
+                                'Priority support',
+                              ];
+
+                              final freeCard = _buildPricingPlanCard(
+                                context,
+                                planName: 'Free',
+                                price: '€0.00/month',
+                                features: freeFeatures,
+                                buttonText: 'Not available',
+                                buttonColor: Colors.grey,
+                                onPressed: null,
+                                isCurrentPlan: tier == 'free',
+                                outlinedBorder: true,
+                              );
+
+                              final proCard = _buildPricingPlanCard(
+                                context,
+                                planName: 'Pro',
+                                price: '€9.99/week',
+                                features: proFeatures,
+                                buttonText: tier == 'pro' ? 'Current Plan' : 'Subscribe',
+                                buttonColor: Colors.white,
+                                onPressed: tier == 'pro'
+                                    ? null
+                                    : () async {
+                                        try {
+                                          await PurchaseService.instance.purchasePro();
+                                          _showSnack(
+                                            context,
+                                            'Purchase started. Your plan updates automatically after confirmation.',
+                                          );
+                                        } catch (e) {
+                                          _showSnack(context, 'Purchase failed: $e');
+                                        }
+                                      },
+                                isCurrentPlan: tier == 'pro',
+                                outlinedBorder: true,
+                              );
+
+                              if (isNarrow) {
+                                return Column(
+                                  children: [
+                                    freeCard,
+                                    const SizedBox(height: 24),
+                                    proCard,
+                                  ],
+                                );
+                              }
+                              return Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(child: freeCard),
+                                  const SizedBox(width: 24),
+                                  Expanded(child: proCard),
+                                ],
+                              );
+                            },
+                          ),
+
+                          const SizedBox(height: 24),
+
+                          // ---------- Second row: single wide Plus card ----------
+                          _buildPricingPlanCard(
+                            context,
+                            planName: 'Plus',
+                            price: '€29.99/month',
+                            features: [
+                              _limitText(bundle?.plus?.messages, suffix: ' / month'),
+                              _fileLimitText(bundle?.plus?.files, suffix: ' / month'),
+                              'Extra AI capabilities',
+                              'Priority support',
+                            ],
+                            buttonText: tier == 'plus' ? 'Current Plan' : 'Subscribe',
+                            buttonColor: Colors.white,
+                            onPressed: tier == 'plus'
+                                ? null
+                                : () async {
+                                    try {
+                                      await PurchaseService.instance.purchasePlus();
+                                      _showSnack(
+                                        context,
+                                        'Purchase started. Your plan updates automatically after confirmation.',
+                                      );
+                                    } catch (e) {
+                                      _showSnack(context, 'Purchase failed: $e');
+                                    }
+                                  },
+                            isCurrentPlan: tier == 'plus',
+                            outlinedBorder: true,
+                          ),
+
+                          const SizedBox(height: 32),
                         ],
-                        buttonText: tier == 'free' ? 'Current Plan' : 'Select',
-                        buttonColor: Colors.grey,
-                        onPressed: () => _showSnack(
-                          context,
-                          tier == 'free'
-                              ? 'You\'re already on Free.'
-                              : 'Switching handled by server.',
-                        ),
-                        isCurrentPlan: tier == 'free',
                       ),
-                      const SizedBox(height: 24),
-
-                      // Plus
-                      _buildPricingPlanCard(
-                        context,
-                        planName: 'Plus',
-                        price: '€9.99/month',
-                        features: [
-                          _limitText(_messageLimits['plus']),
-                          _fileLimitText(_fileUploadLimits['plus']),
-                          'Advanced AI features',
-                          'Priority support',
-                        ],
-                        buttonText: tier == 'plus' ? 'Current Plan' : 'Buy Plus',
-                        buttonColor: const Color.fromARGB(255, 255, 255, 255),
-                        onPressed: () async {
-                          try {
-                            await PurchaseService.instance.purchasePlus();
-                            _showSnack(
-                              context,
-                              'Purchase started. Your plan updates automatically after confirmation.',
-                            );
-                          } catch (e) {
-                            _showSnack(context, 'Purchase failed: $e');
-                          }
-                        },
-                        isCurrentPlan: tier == 'plus',
-                      ),
-                      const SizedBox(height: 24),
-
-                      // Pro
-                      _buildPricingPlanCard(
-                        context,
-                        planName: 'Pro',
-                        price: '€29.99/month',
-                        features: [
-                          _limitText(_messageLimits['pro']),
-                          _fileLimitText(_fileUploadLimits['pro']),
-                          'Dedicated support',
-                          'Advanced analytics',
-                        ],
-                        buttonText: tier == 'pro' ? 'Current Plan' : 'Buy Pro',
-                        buttonColor: const Color.fromARGB(255, 255, 255, 255),
-                        onPressed: () async {
-                          try {
-                            await PurchaseService.instance.purchasePro();
-                            _showSnack(
-                              context,
-                              'Purchase started. Your plan updates automatically after confirmation.',
-                            );
-                          } catch (e) {
-                            _showSnack(context, 'Purchase failed: $e');
-                          }
-                        },
-                        isCurrentPlan: tier == 'pro',
-                      ),
-                      const SizedBox(height: 24),
-
-                      // Custom card (contact us)
-                      _buildCustomPlanCard(context),
-                      const SizedBox(height: 32),
-                    ],
-                  ),
+                    );
+                  },
                 );
               },
             ),
     );
   }
 
-  // ---- Helpers ----
+  // ---------- Data helpers (Firestore source of truth) ----------
+
+  Future<_PlanLimitsBundle> _loadPlanLimitsBundle(String currentTier) async {
+    final firestore = FirebaseFirestore.instance;
+
+    final plusF = firestore.collection('plans').doc('plus').get();
+    final proF = firestore.collection('plans').doc('pro').get();
+    final freeF = firestore.collection('plans').doc('free').get();
+
+    final results = await Future.wait([plusF, proF, freeF]);
+    _PlanLimits? _fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
+      if (!d.exists) return null;
+      final data = d.data()!;
+      final m = _tryInt(data['messagesPerMonth']) ?? 0;
+      final f = _tryInt(data['filesPerMonth']) ?? 0;
+      return _PlanLimits(messages: m, files: f);
+    }
+
+    return _PlanLimitsBundle(
+      plus: _fromDoc(results[0]),
+      pro: _fromDoc(results[1]),
+      free: _fromDoc(results[2]),
+    );
+  }
+
+  // ---------- UI helpers ----------
 
   static String _prettyPlan(String tier) {
     switch (tier) {
@@ -268,10 +352,11 @@ class UsageScreen extends StatelessWidget {
     }
   }
 
-  static String _limitText(int? n) =>
-      n == null || n < 0 ? 'Unlimited messages' : '$n messages';
-  static String _fileLimitText(int? n) =>
-      n == null || n < 0 ? 'Unlimited file uploads' : '$n file uploads';
+  static String _limitText(int? n, {String suffix = ''}) =>
+      (n == null || n < 0) ? 'Unlimited messages' : '$n messages$suffix';
+
+  static String _fileLimitText(int? n, {String suffix = ''}) =>
+      (n == null || n < 0) ? 'Unlimited file uploads' : '$n file uploads$suffix';
 
   static void _showSnack(BuildContext context, String msg) {
     ScaffoldMessenger.of(context)
@@ -283,7 +368,7 @@ class UsageScreen extends StatelessWidget {
     if (v is int) return v;
     if (v is num) return v.toInt();
     return 0;
-    }
+  }
 
   static int? _tryInt(dynamic v) {
     if (v == null) return null;
@@ -293,10 +378,8 @@ class UsageScreen extends StatelessWidget {
   }
 
   static DateTime? _tryTimestampAsDate(dynamic ts) {
-    // Supports Firestore Timestamp or raw millis/ISO strings.
     try {
       if (ts == null) return null;
-      // Firestore Timestamp has toDate()
       final toDate = (ts as dynamic).toDate?.call();
       if (toDate is DateTime) return toDate;
       if (ts is int) return DateTime.fromMillisecondsSinceEpoch(ts);
@@ -332,8 +415,9 @@ class UsageScreen extends StatelessWidget {
     required int currentValue,
     required int limit,
   }) {
-    final String displayLimit = limit == -1 ? 'Unlimited' : '$limit';
-    final double progress = limit == -1 || limit == 0 ? 0 : currentValue / limit;
+    final bool unlimited = limit < 0;
+    final String displayLimit = unlimited ? 'Unlimited' : '$limit';
+    final double progress = unlimited || limit == 0 ? 0 : currentValue / limit;
     final Color progressColor =
         progress > 0.8 ? Colors.redAccent : Colors.blueAccent;
 
@@ -360,7 +444,7 @@ class UsageScreen extends StatelessWidget {
             ),
           ],
         ),
-        if (limit != -1)
+        if (!unlimited)
           Padding(
             padding: const EdgeInsets.only(left: 44.0, top: 8.0),
             child: LinearProgressIndicator(
@@ -382,16 +466,20 @@ class UsageScreen extends StatelessWidget {
     required List<String> features,
     required String buttonText,
     required Color buttonColor,
-    required VoidCallback onPressed,
+    required VoidCallback? onPressed,
     bool isCurrentPlan = false,
+    bool outlinedBorder = false,
   }) {
+    final bool disabled = onPressed == null;
+
     return Container(
+      width: double.infinity,
       padding: const EdgeInsets.all(24.0),
       decoration: BoxDecoration(
-        color: isCurrentPlan ? const Color(0xFF2C2C2C) : const Color(0xFF1F1F1F),
+        color: const Color(0xFF1F1F1F),
         borderRadius: BorderRadius.circular(18.0),
-        border: isCurrentPlan
-            ? Border.all(color: buttonColor, width: 2.0)
+        border: outlinedBorder
+            ? Border.all(color: Colors.white.withOpacity(0.8), width: 1.2)
             : Border.all(color: Colors.white.withOpacity(0.1), width: 1.0),
         boxShadow: [
           BoxShadow(
@@ -417,8 +505,8 @@ class UsageScreen extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             price,
-            style: TextStyle(
-              color: buttonColor,
+            style: const TextStyle(
+              color: Colors.white,
               fontSize: 36,
               fontWeight: FontWeight.bold,
             ),
@@ -449,29 +537,27 @@ class UsageScreen extends StatelessWidget {
                     ))
                 .toList(),
           ),
-          const SizedBox(height: 32),
+          const SizedBox(height: 28),
           Center(
             child: ElevatedButton(
-              onPressed: onPressed,
+              onPressed: disabled ? null : onPressed,
               style: ElevatedButton.styleFrom(
                 backgroundColor:
-                    isCurrentPlan ? buttonColor.withOpacity(0.3) : buttonColor,
-                foregroundColor: Colors.white,
+                    disabled ? buttonColor.withOpacity(0.25) : buttonColor,
+                foregroundColor:
+                    disabled ? Colors.white : (buttonColor == Colors.white ? Colors.black : Colors.white),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12.0),
                 ),
-                padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 16),
-                elevation: isCurrentPlan ? 0 : 5,
+                padding: const EdgeInsets.symmetric(horizontal: 36, vertical: 14),
+                elevation: disabled ? 0 : 5,
                 side: isCurrentPlan
                     ? BorderSide(color: buttonColor, width: 1.5)
                     : BorderSide.none,
               ),
               child: Text(
                 buttonText,
-                style: TextStyle(
-                  color: isCurrentPlan
-                      ? buttonColor
-                      : const Color.fromARGB(255, 0, 0, 0),
+                style: const TextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.w600,
                 ),
@@ -482,70 +568,24 @@ class UsageScreen extends StatelessWidget {
       ),
     );
   }
-
-  Widget _buildCustomPlanCard(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(24.0),
-      decoration: BoxDecoration(
-        color: const Color(0xFF1F1F1F),
-        borderRadius: BorderRadius.circular(18.0),
-        border: Border.all(color: Colors.white.withOpacity(0.1), width: 1.0),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.4),
-            spreadRadius: 2,
-            blurRadius: 10,
-            offset: const Offset(0, 5),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'Custom Plan',
-            style: TextStyle(
-              color: Colors.white,
-              fontSize: 26,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.5,
-            ),
-          ),
-          const SizedBox(height: 8),
-          const Text(
-            'Need a tailored plan? Get in touch and we’ll set you up.',
-            style: TextStyle(color: Colors.white70, fontSize: 16),
-          ),
-          const SizedBox(height: 20),
-          Wrap(
-            spacing: 12,
-            runSpacing: 12,
-            children: [
-              OutlinedButton.icon(
-                onPressed: () => _showSnack(context, 'Compose email to $supportEmail'),
-                icon: const Icon(Icons.email_outlined),
-                label: Text(supportEmail),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: Colors.white,
-                  side: const BorderSide(color: Colors.white24),
-                ),
-              ),
-              OutlinedButton.icon(
-                onPressed: () => _showSnack(context, 'Open WhatsApp: $whatsAppNumber'),
-                icon: const Icon(Icons.chat_bubble_outline),
-                label: Text(whatsAppNumber),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: Colors.white,
-                  side: const BorderSide(color: Colors.white24),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
 }
+
+// ---------- simple models for plan limits ----------
+
+class _PlanLimits {
+  final int messages;
+  final int files;
+  const _PlanLimits({required this.messages, required this.files});
+}
+
+class _PlanLimitsBundle {
+  final _PlanLimits? plus;
+  final _PlanLimits? pro;
+  final _PlanLimits? free;
+  const _PlanLimitsBundle({this.plus, this.pro, this.free});
+}
+
+// ---------- small shared widgets ----------
 
 class _CenteredMsg extends StatelessWidget {
   final String text;
@@ -589,10 +629,6 @@ class _CycleInfoRow extends StatelessWidget {
     );
   }
 
-  String _fmt(DateTime d) {
-    // Compact UTC-like date (no locale deps).
-    return '${d.year}-${_pad2(d.month)}-${_pad2(d.day)}';
-  }
-
+  String _fmt(DateTime d) => '${d.year}-${_pad2(d.month)}-${_pad2(d.day)}';
   String _pad2(int n) => n < 10 ? '0$n' : '$n';
 }
