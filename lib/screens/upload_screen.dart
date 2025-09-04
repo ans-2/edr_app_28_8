@@ -482,7 +482,7 @@ class _UploadScreenState extends State<UploadScreen>
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Icon(Icons.description_outlined,
-                  color: _textMuted.withOpacity(0.7), size: 56),
+                  color: _textMuted.withValues(alpha: 0.7), size: 56),
               const SizedBox(height: 12),
               Text(
                 'No file selected for Document ${index + 1}',
@@ -492,8 +492,8 @@ class _UploadScreenState extends State<UploadScreen>
               const SizedBox(height: 6),
               Text(
                 'Upload PDF, JPG, or PNG for preview.',
-                style:
-                    TextStyle(color: _textMuted.withOpacity(0.8), fontSize: 12),
+                style: TextStyle(
+                    color: _textMuted.withValues(alpha: 0.8), fontSize: 12),
                 textAlign: TextAlign.center,
               ),
             ],
@@ -550,7 +550,8 @@ class _UploadScreenState extends State<UploadScreen>
                             child: Container(
                               margin: const EdgeInsets.only(left: 8),
                               decoration: BoxDecoration(
-                                color: Colors.black.withOpacity(0.4),
+                                color:
+                                    Colors.black.withValues(alpha: 0.4),
                                 shape: BoxShape.circle,
                               ),
                               child: IconButton(
@@ -573,7 +574,8 @@ class _UploadScreenState extends State<UploadScreen>
                             child: Container(
                               margin: const EdgeInsets.only(right: 8),
                               decoration: BoxDecoration(
-                                color: Colors.black.withOpacity(0.4),
+                                color:
+                                    Colors.black.withValues(alpha: 0.4),
                                 shape: BoxShape.circle,
                               ),
                               child: IconButton(
@@ -605,7 +607,7 @@ class _UploadScreenState extends State<UploadScreen>
                         padding: const EdgeInsets.symmetric(
                             horizontal: 10, vertical: 5),
                         decoration: BoxDecoration(
-                          color: Colors.black.withOpacity(0.7),
+                          color: Colors.black.withValues(alpha: 0.7),
                           borderRadius: BorderRadius.circular(16),
                         ),
                         child: Text(
@@ -742,7 +744,7 @@ class _UploadScreenState extends State<UploadScreen>
           ),
         ),
         title: const Text(
-          'DOCUMENT UPLOAD',
+          'UPLOAD',
           style: TextStyle(
             color: _text,
             fontWeight: FontWeight.w700,
@@ -751,6 +753,51 @@ class _UploadScreenState extends State<UploadScreen>
           ),
         ),
         centerTitle: true,
+
+        // New Chat pill (kept simple; no deprecated MaterialStateProperty)
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 8.0),
+            child: Center(
+              child: OutlinedButton.icon(
+                icon: const Icon(Icons.add, size: 18, color: _text),
+                label: const Text(
+                  'New Chat',
+                  style: TextStyle(
+                    color: _text,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                style: OutlinedButton.styleFrom(
+                  side: const BorderSide(color: _border, width: 1),
+                  shape: const StadiumBorder(),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  backgroundColor: Colors.transparent,
+                  foregroundColor: _text,
+                ),
+                onPressed: () async {
+                  // Hide keyboard if open
+                  FocusScope.of(context).unfocus();
+
+                  try {
+                    await context.read<ChatProvider>().newChat();
+                    if (!mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('New chat created')),
+                    );
+                  } catch (e) {
+                    if (!mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Could not create chat: $e')),
+                    );
+                  }
+                },
+              ),
+            ),
+          ),
+        ],
       ),
 
       // Drawer (same widget and behavior pattern as ChatScreen)

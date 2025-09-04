@@ -83,4 +83,48 @@ class FunctionsService {
     // ⬅️ reads 'text' (matches your cloud function)
     return (data['text'] as String?) ?? '';
   }
+
+  /// ✏️ Rename an existing chat.
+  /// Cloud Function: renameChat({ chatId, title })
+  Future<void> renameChat({
+    required String chatId,
+    required String title,
+  }) async {
+    await _ensureAuthFresh();
+    final callable = _fx.httpsCallable('renameChat');
+    final res = await callable.call(<String, dynamic>{
+      'chatId': chatId,
+      'title': title,
+    });
+    // Optional sanity check on `{ ok: true }`
+    final data = res.data;
+    if (data is Map && data['ok'] != true) {
+      throw FirebaseFunctionsException(
+        code: 'internal',
+        message: 'renameChat failed: unexpected response',
+        details: data,
+      );
+    }
+  }
+
+  /// 🗑️ Delete a chat and all its messages.
+  /// Cloud Function: deleteChat({ chatId })
+  Future<void> deleteChat({
+    required String chatId,
+  }) async {
+    await _ensureAuthFresh();
+    final callable = _fx.httpsCallable('deleteChat');
+    final res = await callable.call(<String, dynamic>{
+      'chatId': chatId,
+    });
+    // Optional sanity check on `{ ok: true }`
+    final data = res.data;
+    if (data is Map && data['ok'] != true) {
+      throw FirebaseFunctionsException(
+        code: 'internal',
+        message: 'deleteChat failed: unexpected response',
+        details: data,
+      );
+    }
+  }
 }

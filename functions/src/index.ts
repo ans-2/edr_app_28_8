@@ -139,12 +139,18 @@ async function ensureUser(uid: string): Promise<void> {
 /* ------------------------------------------------------------------ */
 /* Usage & plan writers (single source of truth)                       */
 /* ------------------------------------------------------------------ */
-async function writePlanDetails(uid: string, tier: Tier, expiresAtMs: number | null, billingIssue: boolean, meta: {
-  entitlements?: string[];
-  store?: string | null;
-  rcEventId?: string | null;
-  source: "WEBHOOK" | "REST_SYNC";
-}) {
+async function writePlanDetails(
+  uid: string,
+  tier: Tier,
+  expiresAtMs: number | null,
+  billingIssue: boolean,
+  meta: {
+    entitlements?: string[];
+    store?: string | null;
+    rcEventId?: string | null;
+    source: "WEBHOOK" | "REST_SYNC";
+  }
+) {
   const uRef = db.collection("users").doc(uid);
   const metaRef = uRef.collection("meta").doc("meta");
 
@@ -469,6 +475,25 @@ async function getEffectiveLimit(uid: string, tx?: FirebaseFirestore.Transaction
 }
 
 /* ------------------------------------------------------------------ */
+/* Chat helpers                                                        */
+/* ------------------------------------------------------------------ */
+
+// Compute next Chat-N for a user (scans titles and picks max+1)
+async function computeNextChatTitle(uid: string): Promise<string> {
+  const chatsSnap = await db.collection("users").doc(uid).collection("chats").get();
+  let maxN = 0;
+  chatsSnap.forEach((d) => {
+    const tit = (d.get("title") as string | undefined)?.toString() ?? "";
+    const m = tit.match(/^chat[\s-]?(\d+)$/i);
+    if (m) {
+      const n = parseInt(m[1], 10);
+      if (Number.isFinite(n) && n > maxN) maxN = n;
+    }
+  });
+  return `Chat-${maxN + 1}`;
+}
+
+/* ------------------------------------------------------------------ */
 /* Chat related callables                                             */
 /* ------------------------------------------------------------------ */
 type CreateChatData = { title?: string };
@@ -482,8 +507,11 @@ export const createChat = onCall<CreateChatData>(
 
     await ensureUser(uid);
 
-    const t = (request.data?.title ?? "New chat").toString().trim();
-    const title = t.length === 0 ? "New chat" : t.substring(0, 120);
+    const raw = (request.data?.title ?? "New chat").toString().trim();
+    const needsAuto =
+      raw.length === 0 || /^new chat$/i.test(raw) || /^chat$/i.test(raw);
+
+    const title = needsAuto ? await computeNextChatTitle(uid) : raw.substring(0, 120);
 
     const chatRef = db.collection("users").doc(uid).collection("chats").doc();
     await chatRef.set({
@@ -620,6 +648,80 @@ export const addAssistantMessage = onCall<AssistantMessageData>(
     );
 
     return { ok: true, messageId: newMsgRef.id };
+  }
+);
+
+/* ------------------------------------------------------------------ */
+/* NEW: Rename chat                                                    */
+/* ------------------------------------------------------------------ */
+type RenameChatData = { chatId?: string; title?: string };
+type RenameChatResult = { ok: true };
+
+export const renameChat = onCall<RenameChatData>(
+  { region: "us-central1" },
+  async (request: CallableRequest<RenameChatData>): Promise<RenameChatResult> => {
+    const uid = request.auth?.uid;
+    if (!uid) throw new HttpsError("unauthenticated", "Sign-in required");
+    const chatId = (request.data?.chatId || "").toString().trim();
+    const t = (request.data?.title || "").toString().trim();
+    if (!chatId || !t) throw new HttpsError("invalid-argument", "chatId and non-empty title are required");
+
+    const title = t.substring(0, 120);
+    const chatRef = db.collection("users").doc(uid).collection("chats").doc(chatId);
+    const chatSnap = await chatRef.get();
+    if (!chatSnap.exists) throw new HttpsError("not-found", "Chat not found");
+
+    await chatRef.set(
+      { title, updatedAt: admin.firestore.FieldValue.serverTimestamp() },
+      { merge: true }
+    );
+
+    return { ok: true };
+  }
+);
+
+/* ------------------------------------------------------------------ */
+/* NEW: Delete chat (recursive)                                       */
+/* ------------------------------------------------------------------ */
+type DeleteChatData = { chatId?: string };
+type DeleteChatResult = { ok: true };
+
+export const deleteChat = onCall<DeleteChatData>(
+  { region: "us-central1", timeoutSeconds: 300, memory: "512MiB" },
+  async (request: CallableRequest<DeleteChatData>): Promise<DeleteChatResult> => {
+    const uid = request.auth?.uid;
+    if (!uid) throw new HttpsError("unauthenticated", "Sign-in required");
+    const chatId = (request.data?.chatId || "").toString().trim();
+    if (!chatId) throw new HttpsError("invalid-argument", "chatId is required");
+
+    const chatRef = db.collection("users").doc(uid).collection("chats").doc(chatId);
+    const snap = await chatRef.get();
+    if (!snap.exists) throw new HttpsError("not-found", "Chat not found");
+
+    try {
+      // Use Admin SDK recursive delete if available
+      const afs: any = admin.firestore();
+      if (typeof afs.recursiveDelete === "function") {
+        await afs.recursiveDelete(chatRef, { retries: 3 });
+      } else {
+        throw new Error("recursiveDelete not available");
+      }
+    } catch (e) {
+      logger.error("[deleteChat] recursiveDelete failed or unavailable; using manual delete", e);
+
+      // Manual fallback: delete messages in batches, then the chat doc.
+      const msgsCol = chatRef.collection("messages");
+      while (true) {
+        const batchSnap = await msgsCol.limit(300).get();
+        if (batchSnap.empty) break;
+        const batch = db.batch();
+        batchSnap.docs.forEach((d) => batch.delete(d.ref));
+        await batch.commit();
+      }
+      await chatRef.delete();
+    }
+
+    return { ok: true };
   }
 );
 

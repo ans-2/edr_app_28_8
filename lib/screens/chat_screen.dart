@@ -26,19 +26,17 @@ class _ChatScreenState extends State<ChatScreen> {
   final ScrollController _latestAiOutputScrollController = ScrollController();
   final ScrollController _conversationScrollController = ScrollController();
 
-  // Color constants for better readability and consistency
-  static const Color _primaryDark = Color(0xFF121212); // Deep background
-  static const Color _cardDark =
-      Color(0xFF1F1F1F); // Slightly lighter for cards/sections
-  static const Color _accentGreen =
-      Color(0xFF00C853); // Vibrant green for console prompts/success
-  static const Color _accentBlue =
-      Color(0xFF2196F3); // Blue for loading indicators/AI emphasis
-  static const Color _errorRed = Color(0xFFD32F2F); // Clear red for errors
-  static const Color _textColor = Colors.white;
-  static const Color _textMutedColor = Colors.white70;
-  static const Color _borderColor =
-      Color(0xFF333333); // Subtle border for input/cards
+  // ==== Palette/typography aligned with Usage/Upload ====
+  static const Color _bg = Colors.black; // app background
+  static const Color _card = Color(0xFF1F1F1F); // card containers
+  static const Color _text = Colors.white;
+  static const Color _textMuted = Colors.white70;
+  static const Color _border = Colors.white;
+
+  // Keep your accents
+  static const Color _accentGreen = Color(0xFF00C853);
+  static const Color _accentBlue = Color(0xFF2196F3);
+  static const Color _errorRed = Color(0xFFD32F2F);
 
   @override
   void initState() {
@@ -79,7 +77,9 @@ class _ChatScreenState extends State<ChatScreen> {
     if (messageText.isEmpty) {
       chatProvider.setError("Please type a message to send.");
       Future.delayed(
-          const Duration(seconds: 3), () => chatProvider.setError(null));
+        const Duration(seconds: 3),
+        () => chatProvider.setError(null),
+      );
       return;
     }
 
@@ -89,6 +89,8 @@ class _ChatScreenState extends State<ChatScreen> {
       _integratedMessageFocusNode.requestFocus();
     }
   }
+
+  void _dismissKeyboard() => FocusScope.of(context).unfocus();
 
   @override
   Widget build(BuildContext context) {
@@ -113,45 +115,51 @@ class _ChatScreenState extends State<ChatScreen> {
         chatProvider.messages.where((m) => m.isUserMessage).toList();
 
     return Scaffold(
-      backgroundColor: _primaryDark,
+      backgroundColor: _bg,
+      resizeToAvoidBottomInset: true,
       appBar: AppBar(
-        backgroundColor: _primaryDark,
+        backgroundColor: _bg,
         elevation: 0,
         leading: Builder(
           builder: (ctx) => IconButton(
-            icon: const Icon(Icons.menu_rounded, color: _textColor, size: 28),
-            onPressed: () => Scaffold.of(ctx).openDrawer(),
+            icon: const Icon(Icons.menu_rounded, color: _text, size: 28),
+            onPressed: () {
+              // Unfocus first to prevent keyboard popping when opening drawer
+              FocusScope.of(ctx).unfocus();
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                Scaffold.of(ctx).openDrawer();
+              });
+            },
           ),
         ),
         title: const Text(
           'CHAT',
           style: TextStyle(
-            color: _textColor,
+            color: _text,
             fontWeight: FontWeight.w700,
             fontSize: 24,
-            letterSpacing: 1.0,
+            letterSpacing: 0.5,
           ),
         ),
         centerTitle: true,
         actions: [
           IconButton(
-            icon: const Icon(Icons.delete_forever_rounded,
-                color: _textMutedColor),
+            icon:
+                const Icon(Icons.delete_forever_rounded, color: _textMuted),
             tooltip: 'Clear Chat (local view)',
             onPressed: () {
-              chatProvider
-                  .clearChat(); // clears local list; cloud history remains
+              chatProvider.clearChat(); // clears local list; cloud history remains
               ScaffoldMessenger.of(context).showSnackBar(
                 const SnackBar(
-                    content: Text(
-                        'Chat view cleared (cloud history is preserved).')),
+                  content: Text('Chat view cleared (cloud history is preserved).'),
+                ),
               );
             },
           ),
         ],
       ),
 
-      // Left drawer (separate widget/file)
+      // Left drawer (same widget/file)
       drawer: ChatDrawer(
         uid: auth.user?.uid,
         currentChatId: chatProvider.currentChatId,
@@ -165,174 +173,192 @@ class _ChatScreenState extends State<ChatScreen> {
         },
       ),
 
-      body: Column(
-        children: [
-          // Top: AI Output
-          Container(
-            height: MediaQuery.of(context).size.height * 0.45,
-            margin: const EdgeInsets.symmetric(horizontal: 0.0),
-            padding: const EdgeInsets.all(16.0),
-            decoration: BoxDecoration(
-              color: _cardDark,
-              borderRadius: BorderRadius.circular(0.0),
-              border: Border.all(color: _borderColor, width: 1),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(0.5),
-                  spreadRadius: 3,
-                  blurRadius: 15,
-                  offset: const Offset(0, 8),
-                ),
-              ],
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Divider(color: _cardDark, thickness: 0.0, height: 20),
-                Expanded(
-                  child: SingleChildScrollView(
-                    controller: _latestAiOutputScrollController,
-                    child: AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 300),
-                      transitionBuilder: (child, anim) =>
-                          FadeTransition(opacity: anim, child: child),
-                      child: Text(
-                        latestAiResponse?.text ??
-                            "Responses will be displayed here...",
-                        key: ValueKey(latestAiResponse?.text ?? 'initial'),
-                        style: const TextStyle(
-                          color: _textColor,
-                          fontSize: 17,
-                          fontWeight: FontWeight.w400,
-                          height: 1.5,
-                          fontFamily: 'monospace',
+      // Dismiss keyboard when drawer opens
+      onDrawerChanged: (isOpen) {
+        if (isOpen) _dismissKeyboard();
+      },
+
+      body: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: _dismissKeyboard,
+        onPanDown: (_) => _dismissKeyboard(),
+        child: Column(
+          children: [
+            // Top: AI Output
+            Container(
+              height: MediaQuery.of(context).size.height * 0.45,
+              margin: const EdgeInsets.symmetric(horizontal: 0.0),
+              padding: const EdgeInsets.all(16.0),
+              decoration: BoxDecoration(
+                color: _card,
+                borderRadius: BorderRadius.circular(0.0),
+                border: Border.all(color: _border, width: 1),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.5),
+                    spreadRadius: 3,
+                    blurRadius: 15,
+                    offset: const Offset(0, 8),
+                  ),
+                ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Divider(color: _card, thickness: 0.0, height: 20),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      controller: _latestAiOutputScrollController,
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 300),
+                        transitionBuilder: (child, anim) =>
+                            FadeTransition(opacity: anim, child: child),
+                        child: Text(
+                          latestAiResponse?.text ??
+                              "Responses will be displayed here...",
+                          key: ValueKey(latestAiResponse?.text ?? 'initial'),
+                          style: const TextStyle(
+                            color: _text,
+                            fontSize: 17,
+                            fontWeight: FontWeight.w400,
+                            height: 1.5,
+                            fontFamily: 'monospace',
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-                if (chatProvider.error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12.0),
-                    child: Text(
-                      'Error: ${chatProvider.error!}',
-                      style: const TextStyle(
+                  if (chatProvider.error != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 12.0),
+                      child: Text(
+                        'Error: ${chatProvider.error!}',
+                        style: const TextStyle(
                           color: _errorRed,
                           fontSize: 15,
-                          fontWeight: FontWeight.w500),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-
-          // Bottom: console-style history + live input
-          Expanded(
-            child: Container(
-              margin: const EdgeInsets.symmetric(horizontal: 8.0),
-              padding: const EdgeInsets.all(3.0),
-              child: ListView.builder(
-                controller: _conversationScrollController,
-                itemCount:
-                    userMessagesForConsole.length + 1, // +1 for live input row
-                itemBuilder: (context, index) {
-                  if (index < userMessagesForConsole.length) {
-                    final message = userMessagesForConsole[index];
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 6.0),
-                      child: RichText(
-                        text: TextSpan(
-                          style: const TextStyle(
-                            fontSize: 16,
-                            color: _textColor,
-                            fontFamily: 'monospace',
-                            height: 1.4,
-                          ),
-                          children: <TextSpan>[
-                            TextSpan(
-                              text: '[INPUT]: ',
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                color: _accentGreen,
-                              ),
-                            ),
-                            TextSpan(text: message.text),
-                          ],
+                          fontWeight: FontWeight.w500,
                         ),
                       ),
-                    );
-                  } else {
-                    // Live input line
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 6.0),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          Text(
-                            chatProvider.isLoading ? '' : '[INPUT]: ',
-                            style: TextStyle(
-                              color: chatProvider.isLoading
-                                  ? _accentBlue
-                                  : _accentGreen,
-                              fontWeight: FontWeight.bold,
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+
+            // Bottom: console-style history + live input
+            Expanded(
+              child: Container(
+                margin: const EdgeInsets.symmetric(horizontal: 8.0),
+                padding: const EdgeInsets.all(3.0),
+                child: ListView.builder(
+                  controller: _conversationScrollController,
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  itemCount:
+                      userMessagesForConsole.length + 1, // +1 for live input row
+                  itemBuilder: (context, index) {
+                    if (index < userMessagesForConsole.length) {
+                      final message = userMessagesForConsole[index];
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6.0),
+                        child: RichText(
+                          text: TextSpan(
+                            style: const TextStyle(
                               fontSize: 16,
+                              color: _text,
                               fontFamily: 'monospace',
+                              height: 1.4,
                             ),
+                            children: <TextSpan>[
+                              TextSpan(
+                                text: '[INPUT]: ',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  color: _accentGreen,
+                                ),
+                              ),
+                              TextSpan(text: message.text),
+                            ],
                           ),
-                          Expanded(
-                            child: TextField(
-                              controller: _integratedMessageController,
-                              focusNode: _integratedMessageFocusNode,
-                              maxLines: 1,
-                              minLines: 1,
-                              style: const TextStyle(
-                                  color: _textColor,
-                                  fontSize: 16,
-                                  fontFamily: 'monospace'),
-                              decoration: InputDecoration(
-                                hintText: chatProvider.isLoading
-                                    ? ''
-                                    : 'Type your message here.....',
-                                hintStyle: TextStyle(
-                                  color: _textMutedColor.withOpacity(0.3),
+                        ),
+                      );
+                    } else {
+                      // Live input line
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6.0),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Text(
+                              chatProvider.isLoading ? '' : '[INPUT]: ',
+                              style: TextStyle(
+                                color: chatProvider.isLoading
+                                    ? _accentBlue
+                                    : _accentGreen,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 16,
+                                fontFamily: 'monospace',
+                              ),
+                            ),
+                            Expanded(
+                              child: TextField(
+                                controller: _integratedMessageController,
+                                focusNode: _integratedMessageFocusNode,
+                                maxLines: 1,
+                                minLines: 1,
+                                style: const TextStyle(
+                                  color: _text,
                                   fontSize: 16,
                                   fontFamily: 'monospace',
                                 ),
-                                border: InputBorder.none,
-                                isDense: true,
-                                contentPadding: EdgeInsets.zero,
+                                decoration: InputDecoration(
+                                  hintText: chatProvider.isLoading
+                                      ? ''
+                                      : 'Type your message here.....',
+                                  hintStyle: TextStyle(
+                                    color: _textMuted.withValues(alpha: 0.3),
+                                    fontSize: 16,
+                                    fontFamily: 'monospace',
+                                  ),
+                                  border: InputBorder.none,
+                                  isDense: true,
+                                  contentPadding: EdgeInsets.zero,
+                                ),
+                                onTapOutside: (_) => _dismissKeyboard(),
+                                onSubmitted: (text) =>
+                                    _sendChatMessage(chatProvider),
+                                enabled: !chatProvider.isLoading &&
+                                    chatProvider.currentChatId != null,
+                                cursorColor: _accentGreen,
                               ),
-                              onSubmitted: (text) =>
-                                  _sendChatMessage(chatProvider),
-                              enabled: !chatProvider.isLoading &&
-                                  chatProvider.currentChatId != null,
-                              cursorColor: _accentGreen,
                             ),
-                          ),
-                          if (chatProvider.isLoading)
-                            const Padding(
-                              padding: EdgeInsets.only(left: 8.0),
-                              child: SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  valueColor: AlwaysStoppedAnimation<Color>(
-                                      _accentBlue),
+                            if (chatProvider.isLoading)
+                              const Padding(
+                                padding: EdgeInsets.only(left: 8.0),
+                                child: SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    valueColor: AlwaysStoppedAnimation<Color>(
+                                      _accentBlue,
+                                    ),
+                                  ),
                                 ),
                               ),
-                            ),
-                        ],
-                      ),
-                    );
-                  }
-                },
+                          ],
+                        ),
+                      );
+                    }
+                  },
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 16),
-        ],
+            const SizedBox(height: 16),
+          ],
+        ),
       ),
     );
   }
