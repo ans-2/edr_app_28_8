@@ -55,7 +55,7 @@ class _HomeScreenState extends State<HomeScreen> {
       bottomNavigationBar: CurvedNavigationBar(
         key: _bottomNavKey,
         index: _selectedIndex,
-        height: 75.0,
+        height: 65.0,
         items: _navItems(_selectedIndex),
         color: Colors.white.withOpacity(0.1),                     // dark pill color
         buttonBackgroundColor: Colors.white.withOpacity(0.00),    // white bump

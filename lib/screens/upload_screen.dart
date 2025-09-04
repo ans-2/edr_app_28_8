@@ -3,6 +3,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:edr_app/providers/chat_provider.dart';
+import 'package:edr_app/providers/auth_provider.dart';
+import 'package:edr_app/widgets/chat_drawer.dart';
 import 'dart:typed_data'; // Required for Uint8List
 import 'package:syncfusion_flutter_pdfviewer/pdfviewer.dart'; // Import PDF viewer
 
@@ -50,19 +52,19 @@ class _UploadScreenState extends State<UploadScreen>
       TextEditingController();
   final FocusNode _integratedMessageFocusNode = FocusNode();
 
-  // Color constants for better readability and consistency, matching ChatScreen
-  static const Color _primaryDark = Color(0xFF121212); // Deep background
-  static const Color _cardDark =
-      Color(0xFF1F1F1F); // Slightly lighter for cards/sections
-  static const Color _accentGreen =
-      Color(0xFF00C853); // Vibrant green for prompts/success
-  static const Color _accentBlue =
-      Color(0xFF2196F3); // Blue for loading indicators/emphasis
-  static const Color _errorRed = Color(0xFFD32F2F); // Clear red for errors
-  static const Color _textColor = Colors.white;
-  static const Color _textMutedColor = Colors.white70;
-  static const Color _borderColor =
-      Color(0xFF333333); // Subtle border for input/cards
+  // === Style aligned with UsageScreen ===
+  static const Color _bg = Colors.black; // UsageScreen background
+  static const Color _card = Color(0xFF1F1F1F); // UsageScreen card color
+  static const Color _text = Colors.white;
+  static const Color _textMuted = Colors.white70;
+  static const Color _border = Colors.white;
+
+  // Keep subtle accents but avoid overriding the overall UsageScreen look
+  static const Color _errorRed = Color(0xFFD32F2F);
+
+  // Preview height caps (prevents overflow on phones)
+  static const double _maxPreviewHeightMobile = 455.0;
+  static const double _maxPreviewHeightTablet = 540.0;
 
   // ScrollController for the horizontal document input sections
   final ScrollController _documentInputScrollController = ScrollController();
@@ -74,16 +76,20 @@ class _UploadScreenState extends State<UploadScreen>
     _tabController =
         TabController(length: 1, vsync: this); // Always start with 1 tab
     _addDocumentSection(); // Add the first document section initially
-
     _tabController.addListener(_onTabChanged);
+
+    // Attach ChatProvider to the signed-in user (so drawer actions work even from UploadScreen)
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final auth = context.read<AuthProvider>();
+      if (auth.user != null) {
+        context.read<ChatProvider>().attachUser(auth.user!.uid);
+      }
+    });
   }
 
   void _onTabChanged() {
     if (!_tabController.indexIsChanging) {
-      setState(() {
-        // No specific state changes needed here beyond what's handled by TabController itself
-        // if its length and index are managed correctly by _add/removeDocumentSection.
-      });
+      setState(() {});
     }
   }
 
@@ -105,6 +111,9 @@ class _UploadScreenState extends State<UploadScreen>
     super.dispose();
   }
 
+  // ---- Keyboard helpers ----
+  void _dismissKeyboard() => FocusScope.of(context).unfocus();
+
   PdfViewerController? _getPdfViewerControllerForIndex(int index) {
     if (index == 0) return _pdfViewerController0;
     if (index == 1) return _pdfViewerController1;
@@ -120,14 +129,13 @@ class _UploadScreenState extends State<UploadScreen>
           additionalCommentsController: TextEditingController(),
         );
         _documentSections.add(newSection);
-
-        _reinitializeTabController(); // Reinitialize tab controller
+        _reinitializeTabController();
 
         // Scroll to the newly added section horizontally
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (_documentInputScrollController.hasClients) {
-            double scrollOffset = (_documentSections.length - 1) *
-                (_documentSectionWidth + 16.0); // 16.0 for horizontal padding
+            final double scrollOffset =
+                (_documentSections.length - 1) * (_documentSectionWidth + 16.0);
             _documentInputScrollController.animateTo(
               scrollOffset,
               duration: const Duration(milliseconds: 300),
@@ -145,24 +153,19 @@ class _UploadScreenState extends State<UploadScreen>
         _documentSections[index].dispose();
         _documentSections.removeAt(index);
 
-        // Clear the corresponding PDF viewer by jumping its fixed controller to page 1
-        _getPdfViewerControllerForIndex(index)
-            ?.jumpToPage(1); // Safely call jumpToPage
+        _getPdfViewerControllerForIndex(index)?.jumpToPage(1);
+        _reinitializeTabController();
 
-        _reinitializeTabController(); // Reinitialize tab controller
-
-        // Adjust tab controller index if the removed tab was the active one
         if (_tabController.index >= _documentSections.length) {
           _tabController.animateTo(
             _documentSections.isNotEmpty ? _documentSections.length - 1 : 0,
           );
         }
 
-        // Smooth scroll to the left (to the beginning) when a document is removed
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (_documentInputScrollController.hasClients) {
             _documentInputScrollController.animateTo(
-              0.0, // Scroll to the beginning
+              0.0,
               duration: const Duration(milliseconds: 300),
               curve: Curves.easeOut,
             );
@@ -204,19 +207,17 @@ class _UploadScreenState extends State<UploadScreen>
         });
       }
 
-      String relevantPages = section.relevantDocController.text.trim();
-      String slabPages = section.slabPgsController.text.trim();
-      String additionalComments =
+      final String relevantPages = section.relevantDocController.text.trim();
+      final String slabPages = section.slabPgsController.text.trim();
+      final String additionalComments =
           section.additionalCommentsController.text.trim();
 
       if (section.uploadedFileName != null ||
           relevantPages.isNotEmpty ||
           slabPages.isNotEmpty ||
           additionalComments.isNotEmpty) {
-        if (hasContent)
-          combinedMessage += "\n\n--- Document ${i + 1} ---";
-        else
-          combinedMessage += "--- Document ${i + 1} ---";
+        combinedMessage +=
+            hasContent ? "\n\n--- Document ${i + 1} ---" : "--- Document ${i + 1} ---";
 
         if (section.uploadedFileName != null) {
           combinedMessage += "\nFile: ${section.uploadedFileName}";
@@ -234,22 +235,21 @@ class _UploadScreenState extends State<UploadScreen>
       }
     }
 
-    // Add initial message from the separate text field
-    String initialMessage = _integratedMessageController.text.trim();
+    // Add initial message from the separate text field (if present)
+    final String initialMessage = _integratedMessageController.text.trim();
     if (initialMessage.isNotEmpty) {
-      if (hasContent)
-        combinedMessage += "\n\n--- Initial Query ---";
-      else
-        combinedMessage += "--- Initial Query ---";
+      combinedMessage +=
+          hasContent ? "\n\n--- Initial Query ---" : "--- Initial Query ---";
       combinedMessage += "\nQuery: $initialMessage";
       hasContent = true;
     }
 
     if (!hasContent) {
-      chatProvider
-          .setError("Please upload a file or enter details before sending.");
-      Future.delayed(const Duration(seconds: 3),
-          () => chatProvider.setError(null)); // Clear error after delay
+      // Use the same snackbar feel as other screens
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+            content: Text('Please upload a file or enter details before sending.')),
+      );
       return;
     }
 
@@ -265,25 +265,20 @@ class _UploadScreenState extends State<UploadScreen>
     _pdfViewerController0.jumpToPage(1);
     _pdfViewerController1.jumpToPage(1);
 
-    // After clearing, ensure we have at least one document section for new input
-    // and reinitialize TabController correctly.
     setState(() {
       if (_documentSections.length > 1) {
-        // If multiple docs were present, revert to one
         _documentSections.clear();
-        _addDocumentSection(); // This will also reinitialize TabController
+        _addDocumentSection();
       }
-      // If only one was present, it's already cleared above, so just ensure tab controller is correct
       _reinitializeTabController();
     });
 
-    // Send the message to the chat provider
-    // Now we pass filesCount so server-side usage increments correctly.
+    // Send the message to the chat provider (pass filesCount so server usage increments correctly)
     chatProvider.sendMessage(
       combinedMessage,
       filePath: filesToSend.isNotEmpty ? filesToSend.first['fileName'] : null,
       fileBytes: filesToSend.isNotEmpty ? filesToSend.first['fileBytes'] : null,
-      filesCount: filesToSend.length, // ← add this
+      filesCount: filesToSend.length,
     );
     _integratedMessageFocusNode.requestFocus();
   }
@@ -299,24 +294,27 @@ class _UploadScreenState extends State<UploadScreen>
         SizedBox(
           width: _documentSectionWidth,
           child: Container(
+            // Spacing aligned with your latest changes
             margin:
-                const EdgeInsets.symmetric(horizontal: 20.0, vertical: 30.0),
-            padding: const EdgeInsets.all(12.0),
+                const EdgeInsets.symmetric(horizontal: 20.0, vertical: 20.0),
+            padding: const EdgeInsets.all(16.0),
             decoration: BoxDecoration(
-              color: const Color(0xFF2C2C2C),
-              borderRadius: BorderRadius.circular(6.0),
-              border: Border.all(color: Colors.white, width: 1.0),
+              color: _card,
+              borderRadius: BorderRadius.circular(12.0),
+              border: Border.all(color: _border, width: 1.0),
               boxShadow: const [
+                // Keep shadows subtle to match UsageScreen
                 BoxShadow(
-                  color: Colors.transparent,
-                  spreadRadius: 0,
-                  blurRadius: 0,
-                  offset: Offset(0, 0),
+                  color: Color.fromRGBO(0, 0, 0, 0.4),
+                  spreadRadius: 1,
+                  blurRadius: 8,
+                  offset: Offset(0, 5),
                 ),
               ],
             ),
             child: Row(
               children: [
+                // Left: three inputs stacked
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -325,12 +323,14 @@ class _UploadScreenState extends State<UploadScreen>
                         controller: section.relevantDocController,
                         hintText: 'Relevant doc:',
                       ),
-                      const Divider(color: Colors.grey, height: 20),
+                      const Divider(
+                          color: Colors.white24, height: 30, thickness: 1),
                       _buildStyledTextField(
                         controller: section.slabPgsController,
-                        hintText: 'Slab pgs:',
+                        hintText: 'Slab pages:',
                       ),
-                      const Divider(color: Colors.grey, height: 20),
+                      const Divider(
+                          color: Colors.white24, height: 30, thickness: 1),
                       _buildStyledTextField(
                         controller: section.additionalCommentsController,
                         hintText: 'Additional comments:',
@@ -338,7 +338,8 @@ class _UploadScreenState extends State<UploadScreen>
                     ],
                   ),
                 ),
-                const SizedBox(width: 14),
+                const SizedBox(width: 12),
+                // Right: upload tile
                 GestureDetector(
                   onTap: chatProvider.isLoading
                       ? null
@@ -375,13 +376,11 @@ class _UploadScreenState extends State<UploadScreen>
                         },
                   child: Container(
                     width: 120,
-                    height: 140,
+                    height: 145,
                     decoration: BoxDecoration(
                       color: Colors.transparent,
-                      borderRadius: BorderRadius.circular(15.0),
-                      border: Border.all(
-                          color: const Color.fromARGB(255, 119, 119, 119),
-                          width: 1.0),
+                      borderRadius: BorderRadius.circular(12.0),
+                      border: Border.all(color: _border, width: 1.0),
                     ),
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
@@ -390,26 +389,23 @@ class _UploadScreenState extends State<UploadScreen>
                           section.uploadedFileName != null
                               ? Icons.check_circle
                               : Icons.add_circle_outline,
-                          color: section.uploadedFileName != null
-                              ? Colors.greenAccent
-                              : Colors.white,
-                          size: 40,
+                          color: _text,
+                          size: 34,
                         ),
-                        const SizedBox(height: 8),
+                        const SizedBox(height: 10),
                         Text(
                           section.uploadedFileName != null
-                              ? (section.uploadedFileName!.length > 10
-                                  ? '${section.uploadedFileName!.substring(0, 7)}...'
+                              ? (section.uploadedFileName!.length > 12
+                                  ? '${section.uploadedFileName!.substring(0, 9)}...'
                                   : section.uploadedFileName!)
                               : 'Upload File',
-                          style: const TextStyle(
-                              color: Colors.white, fontSize: 12),
+                          style: const TextStyle(color: _text, fontSize: 12),
                           textAlign: TextAlign.center,
                         ),
                         if (section.uploadedFileName != null)
                           IconButton(
                             icon: const Icon(Icons.close,
-                                color: Colors.red, size: 30),
+                                color: Colors.redAccent, size: 22),
                             onPressed: () {
                               setState(() {
                                 section.uploadedFileName = null;
@@ -429,15 +425,14 @@ class _UploadScreenState extends State<UploadScreen>
           ),
         ),
 
-        // Positioned widget for the remove button
-        // Display only if there are more than 1 document sections AND it's the second document (index 1)
+        // Remove button (only for second doc when 2 exist)
         if (_documentSections.length > 1 && index == 1)
           Positioned(
             top: 0,
             right: 0,
             child: IconButton(
-              icon:
-                  const Icon(Icons.remove_circle, color: Colors.red, size: 24),
+              icon: const Icon(Icons.remove_circle,
+                  color: Colors.redAccent, size: 24),
               onPressed: () => _removeDocumentSection(index),
               tooltip: 'Remove document section',
             ),
@@ -448,11 +443,8 @@ class _UploadScreenState extends State<UploadScreen>
 
   // Helper function to convert dynamic type from pickFileForSection to Uint8List
   Uint8List? pickedToUint8List(dynamic bytes) {
-    if (bytes is Uint8List) {
-      return bytes;
-    } else if (bytes is List<int>) {
-      return Uint8List.fromList(bytes);
-    }
+    if (bytes is Uint8List) return bytes;
+    if (bytes is List<int>) return Uint8List.fromList(bytes);
     return null;
   }
 
@@ -462,13 +454,15 @@ class _UploadScreenState extends State<UploadScreen>
   }) {
     return TextField(
       controller: controller,
-      style: const TextStyle(color: Colors.white),
-      decoration: InputDecoration(
-        hintText: hintText,
-        hintStyle: TextStyle(color: Colors.grey[600]),
-        border: InputBorder.none,
+      style: const TextStyle(color: _text, fontSize: 14),
+      onTapOutside: (_) => _dismissKeyboard(), // dismiss keyboard on outside tap
+      decoration: const InputDecoration(
         isDense: true,
         contentPadding: EdgeInsets.zero,
+        border: InputBorder.none,
+      ).copyWith(
+        hintText: hintText,
+        hintStyle: const TextStyle(color: _textMuted),
       ),
     );
   }
@@ -476,31 +470,30 @@ class _UploadScreenState extends State<UploadScreen>
   Widget _buildFilePreviewForSection(_DocumentSection section, int index) {
     if (section.uploadedFileBytes == null || section.uploadedFileName == null) {
       return Container(
-        height: double.infinity, // Fill available height
-        margin: const EdgeInsets.all(16.0), // Consistent margin
+        height: double.infinity,
+        margin: const EdgeInsets.all(16.0),
         decoration: BoxDecoration(
-          color: _cardDark, // Consistent card background
-          borderRadius: BorderRadius.circular(12.0), // Rounded corners
-          border: Border.all(color: _borderColor, width: 1), // Subtle border
+          color: _card,
+          borderRadius: BorderRadius.circular(12.0),
+          border: Border.all(color: _border, width: 1),
         ),
         child: Center(
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Icon(Icons.description_outlined,
-                  color: _textMutedColor.withOpacity(0.5), size: 60),
-              const SizedBox(height: 16),
+                  color: _textMuted.withOpacity(0.7), size: 56),
+              const SizedBox(height: 12),
               Text(
                 'No file selected for Document ${index + 1}',
-                style: TextStyle(
-                    color: _textMutedColor.withOpacity(0.7), fontSize: 16),
+                style: const TextStyle(color: _textMuted, fontSize: 14),
                 textAlign: TextAlign.center,
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 6),
               Text(
                 'Upload PDF, JPG, or PNG for preview.',
-                style: TextStyle(
-                    color: _textMutedColor.withOpacity(0.5), fontSize: 13),
+                style:
+                    TextStyle(color: _textMuted.withOpacity(0.8), fontSize: 12),
                 textAlign: TextAlign.center,
               ),
             ],
@@ -518,116 +511,120 @@ class _UploadScreenState extends State<UploadScreen>
       return Container(
         margin: const EdgeInsets.all(16.0),
         decoration: BoxDecoration(
-          border:
-              Border.all(color: _accentBlue, width: 2), // Blue border for PDFs
+          border: Border.all(color: _border, width: 1),
           borderRadius: BorderRadius.circular(12.0),
-          boxShadow: [
+          boxShadow: const [
             BoxShadow(
-              color: _accentBlue.withOpacity(0.2),
-              blurRadius: 10,
-              offset: const Offset(0, 5),
+              color: Color.fromRGBO(0, 0, 0, 0.35),
+              blurRadius: 8,
+              offset: Offset(0, 5),
             ),
           ],
         ),
         child: ClipRRect(
-          borderRadius:
-              BorderRadius.circular(10.0), // Match container border radius
-          child: Stack(
-            children: [
-              SfPdfViewer.memory(
-                section.uploadedFileBytes!,
-                controller: sectionPdfController,
-                scrollDirection: PdfScrollDirection.horizontal,
-                pageLayoutMode: PdfPageLayoutMode.single,
-                onPageChanged: (details) {
-                  setState(() {});
-                },
-                onDocumentLoaded: (details) {
-                  setState(() {});
-                },
-              ),
-              // Navigation Arrows
-              Positioned.fill(
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: Container(
-                          margin: const EdgeInsets.only(left: 8),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withOpacity(0.4),
-                            shape: BoxShape.circle,
-                          ),
-                          child: IconButton(
-                            icon: const Icon(Icons.arrow_back_ios_new_rounded,
-                                color: _textColor, size: 20),
-                            onPressed: (sectionPdfController != null &&
-                                    sectionPdfController.pageNumber > 1)
-                                ? () {
-                                    sectionPdfController.previousPage();
-                                  }
-                                : null,
-                            tooltip: 'Previous Page',
-                          ),
-                        ),
-                      ),
-                    ),
-                    Expanded(
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: Container(
-                          margin: const EdgeInsets.only(right: 8),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withOpacity(0.4),
-                            shape: BoxShape.circle,
-                          ),
-                          child: IconButton(
-                            icon: const Icon(Icons.arrow_forward_ios_rounded,
-                                color: _textColor, size: 20),
-                            onPressed: (sectionPdfController != null &&
-                                    sectionPdfController.pageCount > 0 &&
-                                    sectionPdfController.pageNumber <
-                                        sectionPdfController.pageCount)
-                                ? () {
-                                    sectionPdfController.nextPage();
-                                  }
-                                : null,
-                            tooltip: 'Next Page',
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              // Page Number Display
-              Positioned(
-                bottom: 12,
-                left: 0,
-                right: 0,
-                child: Center(
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withOpacity(0.7),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      sectionPdfController != null &&
-                              sectionPdfController.pageCount > 0
-                          ? '${sectionPdfController.pageNumber} / ${sectionPdfController.pageCount}'
-                          : 'Loading...',
-                      style: const TextStyle(
-                          color: _textColor,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w500),
+          borderRadius: BorderRadius.circular(10.0),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              // Ensure the viewer never overflows the available box
+              return Stack(
+                children: [
+                  SizedBox(
+                    width: constraints.maxWidth,
+                    height: constraints.maxHeight,
+                    child: SfPdfViewer.memory(
+                      section.uploadedFileBytes!,
+                      controller: sectionPdfController,
+                      scrollDirection: PdfScrollDirection.horizontal,
+                      pageLayoutMode: PdfPageLayoutMode.single,
+                      onPageChanged: (_) => setState(() {}),
+                      onDocumentLoaded: (_) => setState(() {}),
                     ),
                   ),
-                ),
-              ),
-            ],
+                  // Navigation Arrows
+                  Positioned.fill(
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Container(
+                              margin: const EdgeInsets.only(left: 8),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withOpacity(0.4),
+                                shape: BoxShape.circle,
+                              ),
+                              child: IconButton(
+                                icon: const Icon(
+                                    Icons.arrow_back_ios_new_rounded,
+                                    color: _text,
+                                    size: 18),
+                                onPressed: (sectionPdfController != null &&
+                                        sectionPdfController.pageNumber > 1)
+                                    ? () => sectionPdfController.previousPage()
+                                    : null,
+                                tooltip: 'Previous Page',
+                              ),
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: Container(
+                              margin: const EdgeInsets.only(right: 8),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withOpacity(0.4),
+                                shape: BoxShape.circle,
+                              ),
+                              child: IconButton(
+                                icon: const Icon(
+                                    Icons.arrow_forward_ios_rounded,
+                                    color: _text,
+                                    size: 18),
+                                onPressed: (sectionPdfController != null &&
+                                        sectionPdfController.pageCount > 0 &&
+                                        sectionPdfController.pageNumber <
+                                            sectionPdfController.pageCount)
+                                    ? () => sectionPdfController.nextPage()
+                                    : null,
+                                tooltip: 'Next Page',
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  // Page Number Display
+                  Positioned(
+                    bottom: 10,
+                    left: 0,
+                    right: 0,
+                    child: Center(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withOpacity(0.7),
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Text(
+                          sectionPdfController != null &&
+                                  sectionPdfController.pageCount > 0
+                              ? '${sectionPdfController.pageNumber} / ${sectionPdfController.pageCount}'
+                              : 'Loading...',
+                          style: const TextStyle(
+                            color: _text,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
         ),
       );
@@ -636,28 +633,40 @@ class _UploadScreenState extends State<UploadScreen>
       return Container(
         margin: const EdgeInsets.all(16.0),
         decoration: BoxDecoration(
-          border: Border.all(
-              color: _accentGreen, width: 2), // Green border for images
+          border: Border.all(color: _border, width: 1),
           borderRadius: BorderRadius.circular(12.0),
-          boxShadow: [
+          boxShadow: const [
             BoxShadow(
-              color: _accentGreen.withOpacity(0.2),
-              blurRadius: 10,
-              offset: const Offset(0, 5),
+              color: Color.fromRGBO(0, 0, 0, 0.35),
+              blurRadius: 8,
+              offset: Offset(0, 5),
             ),
           ],
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(10.0),
-          child: Image.memory(
-            section.uploadedFileBytes!,
-            fit: BoxFit.contain, // Use contain to show entire image
-            errorBuilder: (context, error, stackTrace) {
-              return Center(
-                child: Text(
-                  'Could not load image: $error',
-                  style: TextStyle(color: _errorRed, fontSize: 14),
-                  textAlign: TextAlign.center,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              // Keep image fully inside the box
+              return SizedBox(
+                width: constraints.maxWidth,
+                height: constraints.maxHeight,
+                child: Image.memory(
+                  section.uploadedFileBytes!,
+                  fit: BoxFit.contain,
+                  errorBuilder: (context, error, stackTrace) {
+                    return Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16.0),
+                        child: Text(
+                          'Could not load image: $error',
+                          style:
+                              const TextStyle(color: _errorRed, fontSize: 14),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    );
+                  },
                 ),
               );
             },
@@ -669,10 +678,9 @@ class _UploadScreenState extends State<UploadScreen>
         height: double.infinity,
         margin: const EdgeInsets.all(16.0),
         decoration: BoxDecoration(
-          color: _cardDark,
+          color: _card,
           borderRadius: BorderRadius.circular(12.0),
-          border: Border.all(
-              color: _errorRed, width: 1), // Red border for unsupported types
+          border: Border.all(color: _errorRed, width: 1),
         ),
         child: Center(
           child: Padding(
@@ -680,21 +688,21 @@ class _UploadScreenState extends State<UploadScreen>
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(Icons.warning_amber_rounded, color: _errorRed, size: 60),
-                const SizedBox(height: 16),
+                const Icon(Icons.warning_amber_rounded,
+                    color: _errorRed, size: 56),
+                const SizedBox(height: 12),
                 Text(
                   'Unsupported File Type: "${section.uploadedFileName}"',
-                  style: TextStyle(
+                  style: const TextStyle(
                       color: _errorRed,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w500),
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600),
                   textAlign: TextAlign.center,
                 ),
-                const SizedBox(height: 8),
-                Text(
+                const SizedBox(height: 6),
+                const Text(
                   'Please upload a PDF, JPG, or PNG file for preview.',
-                  style: TextStyle(
-                      color: _textMutedColor.withOpacity(0.5), fontSize: 13),
+                  style: TextStyle(color: _textMuted, fontSize: 12),
                   textAlign: TextAlign.center,
                 ),
               ],
@@ -707,248 +715,295 @@ class _UploadScreenState extends State<UploadScreen>
 
   @override
   Widget build(BuildContext context) {
-    final chatProvider = Provider.of<ChatProvider>(context);
+    final chatProvider = context.watch<ChatProvider>();
+    final auth = context.watch<AuthProvider>();
+
+    final size = MediaQuery.of(context).size;
+    final bool isTablet = size.shortestSide >= 600;
+    final double previewMaxHeight =
+        isTablet ? _maxPreviewHeightTablet : _maxPreviewHeightMobile;
 
     return Scaffold(
-      backgroundColor: _primaryDark,
+      backgroundColor: _bg,
+      resizeToAvoidBottomInset: true,
       appBar: AppBar(
-        backgroundColor: _primaryDark, // Consistent app bar background
+        backgroundColor: _bg,
         elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.menu_rounded, color: _textColor, size: 28),
-          onPressed: () {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Navigation coming soon!')),
-            );
-          },
-        ),
-        title: const Text(
-          'DOCUMENT UPLOAD', // More professional title
-          style: TextStyle(
-            color: _textColor,
-            fontWeight: FontWeight.w700,
-            fontSize: 24,
-            letterSpacing: 1.0,
+        leading: Builder(
+          builder: (ctx) => IconButton(
+            icon: const Icon(Icons.menu_rounded, color: _text, size: 28),
+            onPressed: () {
+              FocusScope.of(ctx).unfocus(); // dismiss keyboard first
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                Scaffold.of(ctx).openDrawer(); // then open drawer
+              });
+            },
+            tooltip: 'Chats',
           ),
         ),
-        centerTitle: true, // Align left
+        title: const Text(
+          'DOCUMENT UPLOAD',
+          style: TextStyle(
+            color: _text,
+            fontWeight: FontWeight.w700,
+            fontSize: 24,
+            letterSpacing: 0.5,
+          ),
+        ),
+        centerTitle: true,
       ),
-      body: Column(
-        children: [
-          // Document Input Sections (Horizontal Scroll)
-          Container(
-            margin: const EdgeInsets.symmetric(
-                horizontal: 3.0, vertical: 0.0), // Consistent margin
-            padding: const EdgeInsets.all(4.0), // Consistent padding
-            decoration: BoxDecoration(
-              color: _cardDark,
-              borderRadius: BorderRadius.circular(12.0),
-              border: Border.all(
-                  color: const Color.fromARGB(255, 255, 255, 255), width: 1.0),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(0.5),
-                  spreadRadius: 3,
-                  blurRadius: 15,
-                  offset: const Offset(0, 8),
-                ),
-              ],
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                ConstrainedBox(
-                  constraints: const BoxConstraints(
-                      maxHeight: 230), // Increased max height for inputs
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    controller: _documentInputScrollController,
-                    child: Row(
-                      crossAxisAlignment:
-                          CrossAxisAlignment.start, // Align top of sections
-                      children: [
-                        for (var entry in _documentSections.asMap().entries)
-                          _buildDocumentSection(
-                              entry.value, chatProvider, entry.key),
-                      ],
-                    ),
-                  ),
-                ),
 
-                // Buttons for Add Document and Send
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    if (_documentSections.length < 2)
-                      Container(
-                        width: 120, // Slightly wider button
-                        height: 38, // Taller button
-                        decoration: BoxDecoration(
-                          border: Border.all(color: _borderColor, width: 1.0),
-                          color: const Color.fromARGB(255, 255, 255, 255),
-                          borderRadius: BorderRadius.circular(24.0),
-                          boxShadow: [
-                            BoxShadow(
-                              color: _accentBlue.withOpacity(0.4),
-                              blurRadius: 10,
-                              offset: const Offset(0, 4),
-                            ),
-                          ], // More rounded
-                        ),
-                        child: TextButton.icon(
-                          onPressed: _addDocumentSection,
-                          icon: const Icon(Icons.add_circle_outline_rounded,
-                              color: Color.fromARGB(255, 0, 0, 0), size: 24),
-                          label: const Text(
-                            'Add Doc',
-                            style: TextStyle(
-                                color: Color.fromARGB(255, 0, 0, 0),
-                                fontSize: 16),
-                          ),
-                          style: TextButton.styleFrom(
-                            padding: EdgeInsets.zero, // Remove default padding
-                          ),
-                        ),
-                      ),
-                    Container(
-                      width: 100, // Wider send button
-                      height: 38, // Taller send button
-                      decoration: BoxDecoration(
-                        color: const Color.fromARGB(255, 255, 255, 255),
-                        borderRadius: BorderRadius.circular(24.0), // Pill shape
-                        boxShadow: [
-                          BoxShadow(
-                            color: _accentBlue.withOpacity(0.4),
-                            blurRadius: 10,
-                            offset: const Offset(0, 4),
-                          ),
+      // Drawer (same widget and behavior pattern as ChatScreen)
+      drawer: ChatDrawer(
+        uid: auth.user?.uid,
+        currentChatId: chatProvider.currentChatId,
+        onSelectChat: (id) async {
+          Navigator.of(context).pop();
+          await context.read<ChatProvider>().selectChat(id);
+        },
+        onNewChat: () async {
+          Navigator.of(context).pop();
+          await context.read<ChatProvider>().newChat();
+        },
+      ),
+
+      // NEW: also dismiss focus when the drawer begins opening
+      onDrawerChanged: (isOpen) {
+        if (isOpen) {
+          FocusScope.of(context).unfocus();
+        }
+      },
+
+      body: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: _dismissKeyboard,
+        onPanDown: (_) => _dismissKeyboard(), // also dismiss on drag
+        child: Column(
+          children: [
+            // Document Input Sections (Horizontal Scroll)
+            Container(
+              margin:
+                  const EdgeInsets.symmetric(horizontal: 1.0, vertical: 8.0),
+              padding: const EdgeInsets.all(12.0),
+              decoration: BoxDecoration(
+                color: _card,
+                borderRadius: BorderRadius.circular(1.0),
+                border: Border.all(color: _border, width: 1.0),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color.fromRGBO(158, 158, 158, 0.4),
+                    spreadRadius: 2,
+                    blurRadius: 10,
+                    offset: Offset(0, 5),
+                  ),
+                ],
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 200),
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      controller: _documentInputScrollController,
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          for (var entry
+                              in _documentSections.asMap().entries)
+                            _buildDocumentSection(
+                                entry.value, chatProvider, entry.key),
                         ],
                       ),
-                      child: TextButton(
-                        onPressed: chatProvider.isLoading
-                            ? null
-                            : () => _sendDocumentContext(chatProvider),
-                        child: chatProvider.isLoading
-                            ? const SizedBox(
-                                width: 24,
-                                height: 24,
-                                child: CircularProgressIndicator(
-                                    color: Color.fromARGB(255, 255, 255, 255),
-                                    strokeWidth: 2.5),
-                              )
-                            : const Text(
-                                'Send', // More descriptive
-                                style: TextStyle(
-                                    color: Color.fromARGB(255, 0, 0, 0),
-                                    fontSize: 17,
-                                    fontWeight: FontWeight.w600),
+                    ),
+                  ),
+
+                  // Buttons for Add Document and Send
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      if (_documentSections.length < 2)
+                        Container(
+                          width: 120,
+                          height: 38,
+                          decoration: BoxDecoration(
+                            border: Border.all(color: _border, width: 1.0),
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(8.0),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Color.fromRGBO(0, 0, 0, 0.35),
+                                blurRadius: 6,
+                                offset: Offset(0, 4),
                               ),
+                            ],
+                          ),
+                          child: TextButton.icon(
+                            onPressed: _addDocumentSection,
+                            icon: const Icon(Icons.add_circle_outline_rounded,
+                                color: Colors.black, size: 20),
+                            label: const Text(
+                              'Add Doc',
+                              style: TextStyle(
+                                  color: Colors.black,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600),
+                            ),
+                            style: TextButton.styleFrom(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 10),
+                            ),
+                          ),
+                        ),
+                      const Spacer(),
+                      Container(
+                        width: 110,
+                        height: 38,
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(8.0),
+                          boxShadow: const [
+                            BoxShadow(
+                              color: Color.fromRGBO(0, 0, 0, 0.35),
+                              blurRadius: 6,
+                              offset: Offset(0, 4),
+                            ),
+                          ],
+                        ),
+                        child: TextButton(
+                          onPressed: chatProvider.isLoading
+                              ? null
+                              : () => _sendDocumentContext(chatProvider),
+                          child: chatProvider.isLoading
+                              ? const SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.5,
+                                    color: Colors.black,
+                                  ),
+                                )
+                              : const Text(
+                                  'Send',
+                                  style: TextStyle(
+                                    color: Colors.black,
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+
+            // File Preview Area (Tabbed for multiple documents)
+            Flexible(
+              fit: FlexFit.loose, // allows shrink when keyboard is up
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  minHeight: 220.0,
+                  maxHeight: previewMaxHeight, // cap to avoid overflow
+                ),
+                child: Column(
+                  children: [
+                    if (_documentSections.isNotEmpty)
+                      Container(
+                        margin: const EdgeInsets.symmetric(horizontal: 16.0),
+                        decoration: BoxDecoration(
+                          color: _card,
+                          borderRadius: const BorderRadius.vertical(
+                            top: Radius.circular(12.0),
+                          ),
+                          border: Border(
+                            top: BorderSide(color: _border, width: 1.0),
+                            left: BorderSide(color: _border, width: 1.0),
+                            right: BorderSide(color: _border, width: 1.0),
+                            bottom: BorderSide.none,
+                          ),
+                          boxShadow: const [
+                            BoxShadow(
+                              color: Color.fromRGBO(0, 0, 0, 0.3),
+                              spreadRadius: 1,
+                              blurRadius: 8,
+                              offset: Offset(0, 5),
+                            ),
+                          ],
+                        ),
+                        child: TabBar(
+                          controller: _tabController,
+                          labelColor: _text,
+                          unselectedLabelColor: _textMuted,
+                          indicatorColor: _border,
+                          indicatorSize: TabBarIndicatorSize.tab,
+                          indicatorWeight: 3.0,
+                          labelStyle:
+                              const TextStyle(fontWeight: FontWeight.w700),
+                          unselectedLabelStyle:
+                              const TextStyle(fontWeight: FontWeight.w500),
+                          tabs: List.generate(
+                            _documentSections.length,
+                            (index) {
+                              final _DocumentSection section =
+                                  _documentSections[index];
+                              String tabLabel = 'Doc ${index + 1}';
+                              if (section.uploadedFileName != null) {
+                                tabLabel =
+                                    section.uploadedFileName!.length > 18
+                                        ? '${section.uploadedFileName!.substring(0, 15)}...'
+                                        : section.uploadedFileName!;
+                              }
+                              return Tab(text: tabLabel);
+                            },
+                          ),
+                        ),
+                      ),
+                    Expanded(
+                      child: Container(
+                        margin:
+                            const EdgeInsets.fromLTRB(16.0, 0, 16.0, 16.0),
+                        decoration: BoxDecoration(
+                          color: _card,
+                          borderRadius: const BorderRadius.vertical(
+                            bottom: Radius.circular(12.0),
+                          ),
+                          border: Border(
+                            top: BorderSide.none,
+                            left: BorderSide(color: _border, width: 1.0),
+                            right: BorderSide(color: _border, width: 1.0),
+                            bottom: BorderSide(color: _border, width: 1.0),
+                          ),
+                          boxShadow: const [
+                            BoxShadow(
+                              color: Color.fromRGBO(0, 0, 0, 0.3),
+                              spreadRadius: 1,
+                              blurRadius: 8,
+                              offset: Offset(0, 5),
+                            ),
+                          ],
+                        ),
+                        child: TabBarView(
+                          controller: _tabController,
+                          children: _documentSections.map((section) {
+                            final int index =
+                                _documentSections.indexOf(section);
+                            return _buildFilePreviewForSection(section, index);
+                          }).toList(),
+                        ),
                       ),
                     ),
                   ],
                 ),
-              ],
+              ),
             ),
-          ),
-          const SizedBox(
-              height: 16), // Space between input and preview sections
-
-          // File Preview Area (Tabbed for multiple documents)
-          Expanded(
-            child: Column(
-              children: [
-                if (_documentSections.isNotEmpty)
-                  Container(
-                    margin: const EdgeInsets.symmetric(
-                        horizontal: 16.0), // Match other margins
-                    decoration: BoxDecoration(
-                      color: _cardDark,
-                      borderRadius: const BorderRadius.vertical(
-                          top: Radius.circular(
-                              12.0)), // Only top corners rounded
-                      border: Border(
-                        // Custom border to only have top and sides
-                        top: BorderSide(color: _borderColor, width: 1.0),
-                        left: BorderSide(color: _borderColor, width: 1.0),
-                        right: BorderSide(color: _borderColor, width: 1.0),
-                        bottom: BorderSide
-                            .none, // No bottom border here as it's part of the TabBarView container
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withOpacity(0.3),
-                          spreadRadius: 2,
-                          blurRadius: 10,
-                          offset: const Offset(0, 5),
-                        ),
-                      ],
-                    ),
-                    child: TabBar(
-                      controller: _tabController,
-                      labelColor: _textColor,
-                      unselectedLabelColor: _textMutedColor,
-                      indicatorColor: _accentBlue, // Accent blue indicator
-                      indicatorSize: TabBarIndicatorSize.tab,
-                      indicatorWeight: 3.0,
-                      labelStyle: const TextStyle(
-                          fontWeight: FontWeight.w600), // Bolder tab labels
-                      unselectedLabelStyle:
-                          const TextStyle(fontWeight: FontWeight.w400),
-                      tabs: List.generate(
-                        _documentSections.length,
-                        (index) {
-                          _DocumentSection section = _documentSections[index];
-                          String tabLabel = 'Doc ${index + 1}';
-                          if (section.uploadedFileName != null) {
-                            tabLabel = section.uploadedFileName!.length > 18
-                                ? '${section.uploadedFileName!.substring(0, 15)}...'
-                                : section.uploadedFileName!;
-                          }
-                          return Tab(text: tabLabel);
-                        },
-                      ),
-                    ),
-                  ),
-                Expanded(
-                  child: Container(
-                    // Wrap TabBarView in a container for consistent styling
-                    margin: const EdgeInsets.fromLTRB(16.0, 0, 16.0,
-                        16.0), // Match horizontal margin, add bottom
-                    decoration: BoxDecoration(
-                      color: _cardDark, // Preview area background
-                      borderRadius: const BorderRadius.vertical(
-                          bottom: Radius.circular(
-                              12.0)), // Only bottom corners rounded
-                      border: Border(
-                        // Custom border to only have bottom and sides
-                        top: BorderSide.none, // No top border here
-                        left: BorderSide(color: _borderColor, width: 1.0),
-                        right: BorderSide(color: _borderColor, width: 1.0),
-                        bottom: BorderSide(color: _borderColor, width: 1.0),
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withOpacity(0.3),
-                          spreadRadius: 2,
-                          blurRadius: 10,
-                          offset: const Offset(0, 5),
-                        ),
-                      ],
-                    ),
-                    child: TabBarView(
-                      controller: _tabController,
-                      children: _documentSections.map((section) {
-                        int index = _documentSections.indexOf(section);
-                        return _buildFilePreviewForSection(section, index);
-                      }).toList(),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
