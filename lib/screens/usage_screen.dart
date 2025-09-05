@@ -100,7 +100,7 @@ class UsageScreen extends StatelessWidget {
                         await _refreshFromServer();
                         nav.maybePop();
                         messenger.showSnackBar(
-                          const SnackBar(content: Text('Pro purchase started.')),
+                          const SnackBar(content: Text('Pro purchased.')),
                         );
                       } catch (e) {
                         messenger.showSnackBar(
@@ -209,8 +209,8 @@ class UsageScreen extends StatelessWidget {
                 final int filesUsed = _asInt(usage['uploads']);
 
                 // Per-channel limits come from server snapshot (set at cycle start)
-                final int msgLimit = _asInt(limitSnapshot['messages'], -1); // -1 => Unlimited
-                final int fileLimit = _asInt(limitSnapshot['files'], -1);
+                final int msgLimit = _asInt(limitSnapshot['messages'], 20); // -1 => Unlimited
+                final int fileLimit = _asInt(limitSnapshot['files'], 3);
 
                 return SingleChildScrollView(
                   padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 16.0),
