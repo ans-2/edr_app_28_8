@@ -27,14 +27,6 @@ class _HomeScreenState extends State<HomeScreen> {
   static const Color _iconUnselected = Colors.white70;         // icons on dark
   static const Color _iconSelected = Colors.black;             // icon on white
 
-  // Keep page state alive with IndexedStack
-  static const List<Widget> _pages = <Widget>[
-    UploadScreen(),
-    ChatScreen(),
-    UsageScreen(),
-    ProfileScreen(),
-  ];
-
   final GlobalKey<CurvedNavigationBarState> _bottomNavKey =
       GlobalKey<CurvedNavigationBarState>();
 
@@ -48,10 +40,23 @@ class _HomeScreenState extends State<HomeScreen> {
           Icon(Icons.person,       size: 30, color: selected == 3 ? const Color.fromARGB(255, 255, 255, 255) : const Color.fromARGB(179, 255, 255, 255)),
         ];
 
+    // Build pages here so we can pass a callback into UploadScreen
+    final pages = <Widget>[
+      UploadScreen(
+        onSentNavigateToChat: () {
+          setState(() => _selectedIndex = 1);
+          _bottomNavKey.currentState?.setPage(1); // keep nav UI in sync
+        },
+      ),
+      const ChatScreen(),
+      const UsageScreen(),
+      const ProfileScreen(),
+    ];
+
     return Scaffold(
       extendBody: true, // lets the bar float nicely over the black bg
       backgroundColor: _screenBackdrop,
-      body: IndexedStack(index: _selectedIndex, children: _pages),
+      body: IndexedStack(index: _selectedIndex, children: pages),
       bottomNavigationBar: CurvedNavigationBar(
         key: _bottomNavKey,
         index: _selectedIndex,

@@ -438,9 +438,14 @@ export const refreshPlanFromRevenueCat = onCall<{}>(
 );
 
 /* ------------------------------------------------------------------ */
-/* Limits lookup used by sendMessage                                   */
+/* Limits lookup (per-channel + legacy sum)                            */
 /* ------------------------------------------------------------------ */
-async function getEffectiveLimit(uid: string, tx?: FirebaseFirestore.Transaction): Promise<number> {
+
+// NEW: per-channel effective limits used by sendMessage
+async function getEffectiveLimits(
+  uid: string,
+  tx?: FirebaseFirestore.Transaction
+): Promise<{ messages: number; files: number }> {
   const uRef = db.collection("users").doc(uid);
   const snap = tx ? await tx.get(uRef) : await uRef.get();
   const data = snap.data() || {};
@@ -448,30 +453,38 @@ async function getEffectiveLimit(uid: string, tx?: FirebaseFirestore.Transaction
   const plan: Tier = ((data["plan"] as string) || "free").trim().toLowerCase() as Tier;
 
   // Paid: prefer snapshot set at period reset
-  const ls = usage?.limitSnapshot as { combined?: number } | undefined;
-  if (plan !== "free" && ls && Number.isFinite(Number(ls.combined))) {
-    return Number(ls.combined);
+  const ls = usage?.limitSnapshot as { messages?: number; files?: number } | undefined;
+  const hasPaidSnapshot =
+    plan !== "free" &&
+    ls &&
+    Number.isFinite(Number(ls.messages)) &&
+    Number.isFinite(Number(ls.files));
+
+  if (hasPaidSnapshot) {
+    return {
+      messages: Number(ls!.messages) || 0,
+      files: Number(ls!.files) || 0,
+    };
   }
 
-  // Else check /plans/<plan>
-  if (plan === "plus" || plan === "pro") {
-    const p = await (tx ? tx.get(db.collection("plans").doc(plan)) : db.collection("plans").doc(plan).get());
-    if (p.exists) {
-      const m = Number(p.get("messagesPerMonth") ?? 0) || 0;
-      const f = Number(p.get("filesPerMonth") ?? 0) || 0;
-      if (m + f > 0) return m + f;
-    }
+  // Else read /plans/<plan> (plus/pro) or /plans/free
+  const planId: Tier = (plan === "plus" || plan === "pro") ? plan : "free";
+  const p = await (tx ? tx.get(db.collection("plans").doc(planId)) : db.collection("plans").doc(planId).get());
+  if (p.exists) {
+    const m = Number(p.get("messagesPerMonth") ?? 0) || 0;
+    const f = Number(p.get("filesPerMonth") ?? 0) || 0;
+    return { messages: m, files: f };
   }
 
-  // Fallback for free
-  const freeDoc = await (tx ? tx.get(db.collection("plans").doc("free")) : db.collection("plans").doc("free").get());
-  if (freeDoc.exists) {
-    const m = Number(freeDoc.get("messagesPerMonth") ?? 0) || 0;
-    const f = Number(freeDoc.get("filesPerMonth") ?? 0) || 0;
-    if (m + f > 0) return m + f;
-  }
+  // Safe fallback
+  return { messages: 20, files: 3 };
+}
 
-  return 20; // final fallback
+// Legacy: sum of both (kept for compatibility with any other callers)
+async function getEffectiveLimit(uid: string, tx?: FirebaseFirestore.Transaction): Promise<number> {
+  const { messages, files } = await getEffectiveLimits(uid, tx);
+  const sum = (Number(messages) || 0) + (Number(files) || 0);
+  return sum > 0 ? sum : 20; // final fallback
 }
 
 /* ------------------------------------------------------------------ */
@@ -568,15 +581,21 @@ export const sendMessage = onCall<SendMessageData>(
         throw new HttpsError("failed-precondition", "Billing issue detected. Please update your payment method.");
       }
 
-      const monthlyLimit = await getEffectiveLimit(uid, tx);
+      // NEW: get per-channel limits (messages/files)
+      const { messages: msgLimit, files: fileLimit } = await getEffectiveLimits(uid, tx);
 
       const usage = (userData["usage"] as any) || {};
-      const currentTotal = Number(usage.total || 0);
-      const increment = 1 + filesCount;
-      const newTotal = currentTotal + increment;
+      const messagesUsed = Number(usage.messages || 0);
+      const uploadsUsed  = Number(usage.uploads  || 0);
 
-      if (newTotal > monthlyLimit) {
-        throw new HttpsError("resource-exhausted", "Quota exceeded for your current period.");
+      // Enforce message cap (only the message itself counts here)
+      if (msgLimit > 0 && messagesUsed + 1 > msgLimit) {
+        throw new HttpsError("resource-exhausted", "Message quota exceeded for your current period.");
+      }
+
+      // Enforce upload cap (only filesCount counts here)
+      if (fileLimit > 0 && uploadsUsed + filesCount > fileLimit) {
+        throw new HttpsError("resource-exhausted", "Upload quota exceeded for your current period.");
       }
 
       // Write message
@@ -595,22 +614,24 @@ export const sendMessage = onCall<SendMessageData>(
         { merge: true }
       );
 
-      // Update usage counters
-      const messages = Number(usage.messages || 0);
-      const uploads = Number(usage.uploads || 0);
+      // Update usage counters (keep total for analytics/UI progress)
+      const newMessages = messagesUsed + 1;
+      const newUploads  = uploadsUsed  + filesCount;
       tx.set(
         uRef,
         {
           usage: {
-            messages: messages + 1,
-            uploads: uploads + filesCount,
-            total: newTotal,
+            messages: newMessages,
+            uploads: newUploads,
+            total: newMessages + newUploads,
           },
         },
         { merge: true }
       );
 
-      return { ok: true, messageId: newMsgRef.id, newTotal, monthlyLimit };
+      // Preserve response shape for client compatibility
+      const monthlyLimit = (msgLimit > 0 ? msgLimit : 0) + (fileLimit > 0 ? fileLimit : 0);
+      return { ok: true, messageId: newMsgRef.id, newTotal: newMessages + newUploads, monthlyLimit };
     });
   }
 );

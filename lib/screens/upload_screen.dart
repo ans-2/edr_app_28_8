@@ -31,8 +31,12 @@ class _DocumentSection {
 }
 
 /// A dedicated screen for uploading files and providing initial context.
+// at top of file (no change)
 class UploadScreen extends StatefulWidget {
-  const UploadScreen({super.key});
+  const UploadScreen({super.key, this.onSentNavigateToChat});
+
+  /// When user presses Send, call this to switch to Chat tab.
+  final VoidCallback? onSentNavigateToChat;
 
   @override
   State<UploadScreen> createState() => _UploadScreenState();
@@ -280,6 +284,9 @@ class _UploadScreenState extends State<UploadScreen>
       fileBytes: filesToSend.isNotEmpty ? filesToSend.first['fileBytes'] : null,
       filesCount: filesToSend.length,
     );
+
+    // 👉 Immediately switch to Chat tab so the user sees the conversation
+  widget.onSentNavigateToChat?.call();
     _integratedMessageFocusNode.requestFocus();
   }
 
