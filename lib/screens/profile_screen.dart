@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:purchases_flutter/purchases_flutter.dart';
+import 'package:flutter/services.dart'; // ← NEW: for PlatformException
 import 'dart:io' show Platform;
 import 'package:url_launcher/url_launcher.dart';
 import 'package:edr_app/providers/auth_provider.dart' as app_auth; // avoid clash with firebase's AuthProvider
@@ -67,22 +68,94 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
+  // ↓↓↓ NEW: friendly dialog for explanations
+  Future<void> _showInfoDialog({
+    required String title,
+    required String message,
+    bool showManageButton = false,
+  }) async {
+    if (!mounted) return;
+    return showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: kCard,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(kRadius)),
+        title: Text(title, style: const TextStyle(color: kText, fontWeight: FontWeight.w800)),
+        content: Text(
+          message,
+          style: const TextStyle(color: kTextMuted, height: 1.3),
+        ),
+        actions: [
+          if (showManageButton)
+            TextButton(
+              onPressed: () {
+                Navigator.of(ctx).maybePop();
+                _manageSubscriptions(context);
+              },
+              child: const Text('Manage Subscriptions', style: TextStyle(color: Colors.white)),
+            ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).maybePop(),
+            child: const Text('OK', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ↓↓↓ NEW: map RC errors to friendly copy
+  String _friendlyRestoreMessage(PlatformException e) {
+    final code = PurchasesErrorHelper.getErrorCode(e);
+    switch (code) {
+      case PurchasesErrorCode.receiptAlreadyInUseError:
+        return
+            'This Apple/Google account already has an active subscription linked to a different Account. '
+            'Sign into the original account to use it, or cancel it in the store and subscribe on this account after it expires.';
+      case PurchasesErrorCode.purchaseCancelledError:
+        return 'Restore cancelled. No changes were made.';
+      case PurchasesErrorCode.networkError:
+      case PurchasesErrorCode.storeProblemError:
+        return 'The store is temporarily unavailable. Please try again in a moment.';
+      default:
+        // Fall back to the SDK message if we have nothing better
+        return e.message ?? 'Something went wrong while restoring purchases.';
+    }
+  }
+
   Future<void> _restorePurchases(BuildContext context) async {
     try {
+      // This respects your RC policy (no transfer on restore).
       await Purchases.restorePurchases();
       if (!mounted) return;
-      _toast('Purchases restored');
-      // If you later add a callable to force-refresh your backend:
-      // try { await FunctionsService().refreshPlanFromRevenueCat(); } catch (_) {}
+
+      await _showInfoDialog(
+        title: 'Purchases Restored',
+        message:
+            'We restored any subscriptions available for this Apple/Google account on this login. '
+            'If you expected a subscription but do not see it, it may be linked to a different account. ',
+        showManageButton: true,
+      );
+    } on PlatformException catch (e) {
+      final msg = _friendlyRestoreMessage(e);
+      final showManage = PurchasesErrorHelper.getErrorCode(e) ==
+          PurchasesErrorCode.receiptAlreadyInUseError;
+
+      await _showInfoDialog(
+        title: showManage ? 'Subscription Already In Use' : 'Restore Purchases',
+        message: msg,
+        showManageButton: showManage,
+      );
     } catch (e) {
       if (!mounted) return;
-      _toast('Restore failed: $e');
+      await _showInfoDialog(
+        title: 'Restore Purchases',
+        message: 'Something went wrong. Please try again.\n\nDetails: $e',
+      );
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    // If you later want the drawer here too, you can add ChatDrawer as in other screens.
     final authProv = context.watch<app_auth.AuthProvider>();
 
     final user = FirebaseAuth.instance.currentUser;
@@ -139,16 +212,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ),
                     const _Separator(),
                     _SettingsTile(
-                      icon: Icons.restore, // looks like Manage, but distinct
+                      icon: Icons.restore,
                       title: 'Restore Purchases',
-                      onTap: () => _restorePurchases(context),
+                      onTap: () => _restorePurchases(context), // ← now friendly
                     ),
                     const _Separator(),
-                    _SettingsTile(
-                      icon: Icons.public_rounded,
-                      title: 'Region',
-                      onTap: () => _toast('Select Region'),
-                    ),
                   ],
                 ),
 
@@ -194,8 +262,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       }
                     },
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.white, // matches white primary buttons
-                      foregroundColor: Colors.black, // black text like Send button
+                      backgroundColor: Colors.white,
+                      foregroundColor: Colors.black,
                       padding: const EdgeInsets.symmetric(
                           horizontal: 40, vertical: 15),
                       shape: RoundedRectangleBorder(
@@ -263,7 +331,7 @@ class _WelcomeCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: const Color(0xFF1F1F1F),
         borderRadius: BorderRadius.circular(kRadius),
-        border: Border.all(color: kBorder, width: 1), // white stroke like other screens
+        border: Border.all(color: kBorder, width: 1),
         boxShadow: [
           BoxShadow(
             color: const Color(0xFF000000).withValues(alpha: 0.45),
@@ -330,7 +398,7 @@ class _CardBlock extends StatelessWidget {
       decoration: BoxDecoration(
         color: kCard,
         borderRadius: BorderRadius.circular(kRadius),
-        border: Border.all(color: kBorder, width: 1), // white border for consistency
+        border: Border.all(color: kBorder, width: 1),
         boxShadow: [
           BoxShadow(
             color: const Color(0xFF000000).withValues(alpha: 0.35),
@@ -379,7 +447,7 @@ class _SettingsTile extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         child: Row(
           children: [
-            Icon(icon, color: kText, size: 24), // icons in white like other screens
+            Icon(icon, color: const Color.fromARGB(255, 50, 123, 218), size: 24),
             const SizedBox(width: 14),
             Expanded(
               child: Text(
@@ -445,7 +513,7 @@ class _HelpCard extends StatelessWidget {
               ),
             ),
             SizedBox(width: 12),
-            Icon(Icons.support_agent_rounded, color: kText, size: 36),
+            Icon(Icons.support_agent_rounded, color: Color.fromARGB(255, 12, 90, 207), size: 36),
           ],
         ),
       ),

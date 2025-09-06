@@ -1,5 +1,6 @@
 // lib/screens/usage_screen.dart
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart'; // ← NEW for PlatformException
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
@@ -51,6 +52,44 @@ class UsageScreen extends StatelessWidget {
     }
   }
 
+  // ← NEW: single place to wrap purchases with friendly messages
+  Future<void> _buyPlan(
+    BuildContext context, {
+    required Future<void> Function() action,
+  }) async {
+    final messenger = ScaffoldMessenger.of(context);
+
+    String _friendly(String code, String? msg) {
+      switch (code) {
+        case 'user_cancelled':
+          return 'Purchase cancelled. You were not charged.';
+        case 'receipt_in_use_blocked':
+          return 'This Apple/Google account already has an active subscription on a different login. Please sign into that login or cancel the existing subscription first.';
+        case 'already_active_here':
+          return 'You already have an active plan on this account.';
+        default:
+          return msg ?? 'Something went wrong. Please try again.';
+      }
+    }
+
+    try {
+      await action();                 // purchasePlus / purchasePro / restore
+      await Purchases.syncPurchases();
+      await _refreshFromServer();
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Success! Your plan is now active.')),
+      );
+    } on PlatformException catch (e) {
+      messenger.showSnackBar(
+        SnackBar(content: Text(_friendly(e.code, e.message))),
+      );
+    } catch (e) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Something went wrong. Please try again.')),
+      );
+    }
+  }
+
   Future<void> _showOffersSheet(BuildContext context) async {
     // Capture UI handles before awaits to satisfy the lint.
     final messenger = ScaffoldMessenger.of(context);
@@ -66,10 +105,6 @@ class UsageScreen extends StatelessWidget {
         return;
       }
 
-      // Simple bottom sheet that lists available packages and routes to our purchase helpers.
-      // Keeps your “See all offers” UX without relying on a 3rd-party paywall widget.
-      // We only show actions for Plus / Pro that you already use in PurchaseService.
-      // If you add more products later, expand this mapping.
       await showModalBottomSheet<void>(
         context: context,
         backgroundColor: _card,
@@ -94,19 +129,11 @@ class UsageScreen extends StatelessWidget {
                     title: 'Pro • €9.99 / week',
                     subtitle: '50–60 msgs • 12 uploads • weekly reset',
                     onTap: () async {
-                      try {
-                        await PurchaseService.instance.purchasePro();
-                        await Purchases.syncPurchases();
-                        await _refreshFromServer();
-                        nav.maybePop();
-                        messenger.showSnackBar(
-                          const SnackBar(content: Text('Pro purchased.')),
-                        );
-                      } catch (e) {
-                        messenger.showSnackBar(
-                          SnackBar(content: Text('Purchase failed: $e')),
-                        );
-                      }
+                      await _buyPlan(
+                        context,
+                        action: PurchaseService.instance.purchasePro,
+                      );
+                      nav.maybePop();
                     },
                   ),
                   const SizedBox(height: 8),
@@ -114,19 +141,11 @@ class UsageScreen extends StatelessWidget {
                     title: 'Plus • €29.99 / month',
                     subtitle: '150 msgs • 30 uploads • monthly reset',
                     onTap: () async {
-                      try {
-                        await PurchaseService.instance.purchasePlus();
-                        await Purchases.syncPurchases();
-                        await _refreshFromServer();
-                        nav.maybePop();
-                        messenger.showSnackBar(
-                          const SnackBar(content: Text('Plus purchase started.')),
-                        );
-                      } catch (e) {
-                        messenger.showSnackBar(
-                          SnackBar(content: Text('Purchase failed: $e')),
-                        );
-                      }
+                      await _buyPlan(
+                        context,
+                        action: PurchaseService.instance.purchasePlus,
+                      );
+                      nav.maybePop();
                     },
                   ),
                   const SizedBox(height: 8),
@@ -217,7 +236,7 @@ class UsageScreen extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // ---- Usage card (keeps your old style) ----
+                      // ---- Usage card ----
                       _buildSectionTitle('Your Usage'),
                       Container(
                         padding: const EdgeInsets.all(24.0),
@@ -302,14 +321,14 @@ class UsageScreen extends StatelessWidget {
                       ),
                       const SizedBox(height: 32),
 
-                      // ---- Pricing section (layout like your screenshot) ----
+                      // ---- Pricing section ----
                       _buildSectionTitle('Pricing Plans'),
 
-                      // Row 1: Free + Pro (two half-width cards)
+                      // Row 1: Free + Pro
                       LayoutBuilder(
                         builder: (context, constraints) {
                           final double screenWidth = constraints.maxWidth;
-                          final double cardW = (screenWidth - 16) / 2; // spacing 16 between
+                          final double cardW = (screenWidth - 16) / 2;
 
                           return Row(
                             children: [
@@ -346,19 +365,10 @@ class UsageScreen extends StatelessWidget {
                                   buttonText: tier == 'pro' ? 'Current Plan' : 'Subscribe',
                                   buttonEnabled: tier != 'pro',
                                   onPressed: () async {
-                                    final messenger = ScaffoldMessenger.of(context);
-                                    try {
-                                      await PurchaseService.instance.purchasePro();
-                                      await Purchases.syncPurchases();
-                                      await _refreshFromServer();
-                                      messenger.showSnackBar(
-                                        const SnackBar(content: Text('Pro purchase started.')),
-                                      );
-                                    } catch (e) {
-                                      messenger.showSnackBar(
-                                        SnackBar(content: Text('Purchase failed: $e')),
-                                      );
-                                    }
+                                    await _buyPlan(
+                                      context,
+                                      action: PurchaseService.instance.purchasePro,
+                                    );
                                   },
                                   isCurrentPlan: tier == 'pro',
                                 ),
@@ -369,7 +379,7 @@ class UsageScreen extends StatelessWidget {
                       ),
                       const SizedBox(height: 16),
 
-                      // Row 2: Plus (full-width card)
+                      // Row 2: Plus (full-width)
                       _pricingCard(
                         context,
                         planName: 'Plus',
@@ -383,19 +393,10 @@ class UsageScreen extends StatelessWidget {
                         buttonText: tier == 'plus' ? 'Current Plan' : 'Subscribe',
                         buttonEnabled: tier != 'plus',
                         onPressed: () async {
-                          final messenger = ScaffoldMessenger.of(context);
-                          try {
-                            await PurchaseService.instance.purchasePlus();
-                            await Purchases.syncPurchases();
-                            await _refreshFromServer();
-                            messenger.showSnackBar(
-                              const SnackBar(content: Text('Plus purchase started.')),
-                            );
-                          } catch (e) {
-                            messenger.showSnackBar(
-                              SnackBar(content: Text('Purchase failed: $e')),
-                            );
-                          }
+                          await _buyPlan(
+                            context,
+                            action: PurchaseService.instance.purchasePlus,
+                          );
                         },
                         isCurrentPlan: tier == 'plus',
                         fullWidth: true,
@@ -461,7 +462,7 @@ class UsageScreen extends StatelessWidget {
       children: [
         Row(
           children: [
-            Icon(icon, color: Colors.white, size: 24),
+            Icon(icon, color: Colors.white, size: 28),
             const SizedBox(width: 16),
             Expanded(
               child: Text(
@@ -488,14 +489,6 @@ class UsageScreen extends StatelessWidget {
               valueColor: const AlwaysStoppedAnimation<Color>(progressColor),
               minHeight: 8,
               borderRadius: BorderRadius.circular(4),
-            ),
-          ),
-        if (remaining != null)
-          Padding(
-            padding: const EdgeInsets.only(left: 44.0, top: 6.0),
-            child: Text(
-              '$remaining left this period',
-              style: const TextStyle(color: Colors.white60, fontSize: 12),
             ),
           ),
       ],

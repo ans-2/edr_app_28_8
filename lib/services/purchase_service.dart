@@ -1,5 +1,6 @@
 // lib/services/purchase_service.dart
 import 'dart:io';
+import 'package:flutter/services.dart'; // ← NEW: for PlatformException
 import 'package:purchases_flutter/purchases_flutter.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 
@@ -7,6 +8,7 @@ import 'package:cloud_functions/cloud_functions.dart';
 /// the server (webhook/REST) is the source of truth. We:
 ///  - configure RC
 ///  - log RC user in with Firebase UID
+///  - preflight check to block cross-account purchases if another login owns an active sub
 ///  - open the native purchase sheet
 ///  - trigger a server-side refresh so Firebase plan updates instantly
 class PurchaseService {
@@ -31,16 +33,13 @@ class PurchaseService {
 
     final apiKey = Platform.isAndroid ? _androidApiKey : _iosApiKey;
 
-    // purchases_flutter v6+: no observerMode setter (default is non-observer).
     final config = PurchasesConfiguration(apiKey)
       ..appUserID = null; // we call logIn(uid) after Firebase auth
 
     await Purchases.configure(config);
     await Purchases.setLogLevel(LogLevel.info);
 
-    // Ensure we react to any entitlement change (renewal, restore, product change, billing fix).
     _attachCustomerInfoListener();
-
     _configured = true;
   }
 
@@ -58,8 +57,9 @@ class PurchaseService {
     if (!_configured) await init();
     try {
       await Purchases.logIn(uid);
+      // Clear any stale cache to make preflight more reliable.
+      await Purchases.invalidateCustomerInfoCache();
       await Purchases.syncPurchases();
-      // Ensure server pulls entitlements and (re)starts cycle if needed.
       await _refreshPlanFromServer();
     } catch (_) {
       // If login fails, RC will use anonymous ID; webhook/REST won't map to a UID.
@@ -92,22 +92,106 @@ class PurchaseService {
   String get _proId  =>
       Platform.isAndroid ? _androidProProductId  : _iosProProductId;
 
+  /// Preflight guard:
+  /// - Goal: if this device’s App Store / Play account already has an ACTIVE sub
+  ///   owned by a DIFFERENT EDR login, BLOCK before opening the pay sheet.
+  ///
+  /// Requires RC dashboard policy:
+  ///   - Transfer on Purchase: OFF
+  ///   - Transfer on Restore : OFF
+  ///   - Block purchases for different App User IDs: ON
+  ///
+  /// Behavior:
+  ///   - We sync + restore. If RC detects the receipt belongs to another App User ID,
+  ///     it throws `receiptAlreadyInUseError`. We convert it into a friendly error and block.
+  ///   - If restore succeeds and shows an active entitlement for THIS login, we also
+  ///     block (user already subscribed) with a friendly message.
+  Future<void> _preflightGuard() async {
+    try {
+      // Make sure RC has the freshest view of the store receipt.
+      await Purchases.syncPurchases();
+
+      // This will NOT transfer ownership if "Transfer on Restore" is OFF.
+      // If another App User ID owns an active receipt, RC throws receiptAlreadyInUseError.
+      final info = await Purchases.restorePurchases();
+
+      // If the current user already has an active entitlement, avoid double purchase UX.
+      if (info.entitlements.active.isNotEmpty) {
+        throw PlatformException(
+          code: 'already_active_here',
+          message:
+              'You already have an active plan on this account. You can manage or change it from the App Store/Google Play.',
+        );
+      }
+    } on PlatformException catch (e) {
+      final code = PurchasesErrorHelper.getErrorCode(e);
+
+      if (code == PurchasesErrorCode.receiptAlreadyInUseError) {
+        // This is the case we want: active sub exists but owned by another EDR login.
+        throw PlatformException(
+          code: 'receipt_in_use_blocked',
+          message:
+              'This Apple/Google account already has an active subscription on a different Account. '
+              'Please sign into that account or cancel the existing subscription first.',
+        );
+      }
+
+      // Surface user-friendly cancel copy if the system sheet was canceled during restore (rare).
+      if (code == PurchasesErrorCode.purchaseCancelledError) {
+        throw PlatformException(
+          code: 'user_cancelled',
+          message: 'Purchase cancelled. You were not charged.',
+        );
+      }
+
+      // Pass through other errors (network, store unavailable, etc.)
+      rethrow;
+    }
+  }
+
   Future<void> _purchaseById(String storeProductId) async {
     if (!_configured) await init();
 
-    // Fetch the exact StoreProduct by ID and purchase it.
+    // 1) Preflight — block cross-account purchase before opening the sheet.
+    await _preflightGuard();
+
+    // 2) Fetch the exact StoreProduct by ID and purchase it.
     final products = await Purchases.getProducts(<String>[storeProductId]);
     if (products.isEmpty) {
       throw StateError('Product not found: $storeProductId');
     }
     final product = products.first;
 
-    // Open the native sheet (App Store / Play Billing flow).
-    await Purchases.purchaseStoreProduct(product);
+    try {
+      await Purchases.purchaseStoreProduct(product);
 
-    // Sync receipts; webhook should fire; we also trigger an immediate pull.
-    await Purchases.syncPurchases();
-    await _refreshPlanFromServer();
+      // 3) Sync receipts; webhook should fire; we also trigger an immediate pull.
+      await Purchases.syncPurchases();
+      await _refreshPlanFromServer();
+    } on PlatformException catch (e) {
+      final code = PurchasesErrorHelper.getErrorCode(e);
+
+      if (code == PurchasesErrorCode.purchaseCancelledError) {
+        // Calm, friendly cancel message (no scary text).
+        throw PlatformException(
+          code: 'user_cancelled',
+          message: 'Purchase cancelled. You were not charged.',
+        );
+      }
+
+      if (code == PurchasesErrorCode.receiptAlreadyInUseError) {
+        // Belt-and-suspenders: should already be blocked by preflight, but keep it friendly.
+        throw PlatformException(
+          code: 'receipt_in_use_blocked',
+          message:
+              'This Apple/Google account already has an active subscription on a different Account. '
+              'Please sign into the original account to use it, or cancel it and subscribe on this account after it expires.'
+        );
+      }
+
+      // Let other errors bubble so the UI can show a generic error.
+      rethrow;
+    }
   }
 
   /// Call the callable `refreshPlanFromRevenueCat` so the server pulls

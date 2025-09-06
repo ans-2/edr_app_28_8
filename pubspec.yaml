@@ -1,5 +1,5 @@
 name: edr_app
-description: A cutting-edge AI chatbot powered by GPT with file upload.
+description: A cutting-edge software with file upload.
 publish_to: "none"
 
 version: 1.0.0+1
