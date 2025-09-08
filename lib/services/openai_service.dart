@@ -6,16 +6,16 @@ import 'package:edr_app/models/chat_message.dart';
 /// Service class to interact with OpenAI *via* your Firebase Cloud Function.
 /// - No API key in the client
 /// - Model name and system prompt are hidden server-side
+/// - Single-turn parity with Playground: we only send the latest user input.
 class OpenAIService {
   // Use your deployed region (matches your other functions).
   final FirebaseFunctions _fx =
       FirebaseFunctions.instanceFor(region: 'us-central1');
 
-  /// Sends the conversation to your callable `callOpenAI` as a messages array
-  /// and returns the assistant's response text.
-  /// Falls back to sending a single `userPrompt` if needed.
+  /// Sends a single-turn request to your callable `callOpenAI`.
+  /// Preferred: structured messages array with just the latest user message.
+  /// Fallback: single string userPrompt with the same content.
   Future<String> getChatCompletion(List<ChatMessage> messages) async {
-    // Preferred: structured messages array
     final List<Map<String, String>> payloadMessages = _buildMessages(messages);
 
     final HttpsCallable callable = _fx.httpsCallable('callOpenAI');
@@ -28,12 +28,12 @@ class OpenAIService {
       if (data is Map && data['ok'] == true) {
         return (data['text'] as String?)?.trim() ?? '';
       }
-      // Unexpected shape → fall back
+      // Unexpected shape → fall back below.
     } catch (_) {
       // Fall through to userPrompt fallback below.
     }
 
-    // Fallback: compact userPrompt string (kept from previous version)
+    // Fallback: single-string prompt (same single-turn content).
     final String userPrompt = _composePrompt(messages);
     final HttpsCallableResult fallback =
         await callable.call(<String, dynamic>{'userPrompt': userPrompt});
@@ -44,66 +44,58 @@ class OpenAIService {
     return fData?.toString() ?? '';
   }
 
-  /// Build a messages array from recent chat messages.
-  /// We keep the content compact and include lightweight hints for attachments.
+  /// Build a single-turn messages array (Playground parity):
+  /// - Only the latest user message is sent.
+  /// - If no user message exists, use the very last message's content.
+  /// - If there are no messages, send an empty user message.
+  /// - No character caps or history window.
   List<Map<String, String>> _buildMessages(List<ChatMessage> messages) {
-    const int maxMessages = 20;
-    final recent =
-        messages.length <= maxMessages ? messages : messages.sublist(messages.length - maxMessages);
-
-    return recent.map((m) {
-      final role = m.isUserMessage ? 'user' : 'assistant';
-
-      final parts = <String>[];
-      if (m.text.isNotEmpty) parts.add(m.text);
-
-      // Light, text-only hints (no bytes sent from client).
-      if (m.filePath != null && m.filePath!.isNotEmpty) {
-        parts.add('(attachment: ${m.filePath})');
-      }
-      if (m.relevantPages != null && m.relevantPages!.isNotEmpty) {
-        parts.add('(relevant pages: ${m.relevantPages})');
-      }
-      if (m.slabPages != null && m.slabPages!.isNotEmpty) {
-        parts.add('(slab pages: ${m.slabPages})');
-      }
-
-      // Keep each message content reasonably small
-      final content = _cap(parts.join('\n'), 4000);
-      return {'role': role, 'content': content};
-    }).toList();
+    final ChatMessage? selected = _selectLastUserOrLast(messages);
+    final content = _composeOne(selected);
+    return [
+      {'role': 'user', 'content': content},
+    ];
   }
 
-  /// Previous compact single-string prompt (kept as a safe fallback).
+  /// Fallback: single-string prompt mirroring the same single-turn content.
   String _composePrompt(List<ChatMessage> messages) {
-    const int maxMessages = 20;
-    final recent =
-        messages.length <= maxMessages ? messages : messages.sublist(messages.length - maxMessages);
+    final ChatMessage? selected = _selectLastUserOrLast(messages);
+    return _composeOne(selected);
+  }
 
-    final buffer = StringBuffer();
-    buffer.writeln(
-        'Conversation context follows. Lines prefixed with "User:" or "Assistant:".');
+  /// Find the most recent user message; if none, return the last message.
+  /// Returns null only if the list is empty.
+  ChatMessage? _selectLastUserOrLast(List<ChatMessage> messages) {
+    if (messages.isEmpty) return null;
 
-    for (final m in recent) {
-      final role = m.isUserMessage ? 'User' : 'Assistant';
-      buffer.writeln('$role: ${m.text}');
-      if (m.filePath != null && m.filePath!.isNotEmpty) {
-        buffer.writeln('$role (attachment): ${m.filePath}');
-      }
-      if (m.relevantPages != null && m.relevantPages!.isNotEmpty) {
-        buffer.writeln('$role (relevant pages): ${m.relevantPages}');
-      }
-      if (m.slabPages != null && m.slabPages!.isNotEmpty) {
-        buffer.writeln('$role (slab pages): ${m.slabPages}');
+    // Manual reverse scan avoids nullable-orElse issues.
+    for (int i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].isUserMessage) {
+        return messages[i];
       }
     }
-
-    return _cap(buffer.toString(), 8000);
+    // No user message found → return last message.
+    return messages.last;
   }
 
-  String _cap(String s, int max) {
-    if (s.length <= max) return s;
-    // keep the tail (usually most relevant)
-    return s.substring(s.length - max);
+  /// Compose the single-turn content (text + lightweight hints).
+  String _composeOne(ChatMessage? msg) {
+    if (msg == null) return '';
+
+    final parts = <String>[];
+    if (msg.text.isNotEmpty) parts.add(msg.text);
+
+    // Light, text-only hints (no bytes sent from client).
+    if (msg.filePath != null && msg.filePath!.isNotEmpty) {
+      parts.add('(attachment: ${msg.filePath})');
+    }
+    if (msg.relevantPages != null && msg.relevantPages!.isNotEmpty) {
+      parts.add('(relevant pages: ${msg.relevantPages})');
+    }
+    if (msg.slabPages != null && msg.slabPages!.isNotEmpty) {
+      parts.add('(slab pages: ${msg.slabPages})');
+    }
+
+    return parts.join('\n');
   }
 }

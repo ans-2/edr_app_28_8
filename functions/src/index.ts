@@ -50,7 +50,7 @@ function getRevenueCatConfig() {
 
 function getOpenAIConfig() {
   const key = process.env.OPENAI_API_KEY || legacyConfig?.openai?.key;
-  const model = process.env.OPENAI_MODEL || legacyConfig?.openai?.model || "gpt-4o-mini";
+  const model = process.env.OPENAI_MODEL || legacyConfig?.openai?.model || "o4-mini";
   const systemPrompt =
     process.env.OPENAI_SYSTEM_PROMPT || legacyConfig?.openai?.systemprompt || "You are a helpful assistant.";
   if (!key) throw new HttpsError("failed-precondition", "Missing OpenAI API key.");
@@ -756,15 +756,23 @@ type CallOpenAIData =
 type CallOpenAIResult = { ok: true; text: string; model: string };
 
 export const callOpenAI = onCall<CallOpenAIData>(
-  { region: "us-central1", timeoutSeconds: 60, memory: "256MiB" },
+  { region: "us-central1", timeoutSeconds: 120, memory: "256MiB" },
   async (request: CallableRequest<CallOpenAIData>): Promise<CallOpenAIResult> => {
     const uid = request.auth?.uid;
     if (!uid) throw new HttpsError("unauthenticated", "Sign-in required");
 
     const { key, model, systemPrompt } = getOpenAIConfig();
 
-    const incoming: Array<{ role: Role; content: string }> = [];
+    // Enforce o4-mini only (fail fast if misconfigured)
+    if ((model || "").toLowerCase() !== "o4-mini") {
+      throw new HttpsError(
+        "failed-precondition",
+        `This deployment is fixed to o4-mini. Current OPENAI_MODEL="${model}". Set OPENAI_MODEL=o4-mini and redeploy.`
+      );
+    }
 
+    // ---- normalize incoming messages ----
+    const incoming: Array<{ role: Role; content: string }> = [];
     if (Array.isArray(request.data?.messages) && request.data!.messages!.length > 0) {
       for (const m of request.data!.messages!) {
         if (m && typeof m.role === "string" && typeof m.content === "string") {
@@ -775,38 +783,79 @@ export const callOpenAI = onCall<CallOpenAIData>(
         }
       }
     }
-
     const userPrompt = (request.data as any)?.userPrompt;
     if (typeof userPrompt === "string" && userPrompt.trim().length > 0) {
       incoming.push({ role: "user", content: userPrompt.trim() });
     }
-
     if (incoming.length === 0) {
       throw new HttpsError("invalid-argument", "Provide messages[] or userPrompt.");
     }
 
-    const messages = [{ role: "system" as Role, content: systemPrompt }, ...incoming];
+    // ---- Build Responses API input exactly like your Python reference ----
+    // - systemPrompt becomes developer message
+    // - map any residual 'system' messages to 'user' (Responses doesn’t need a second system role)
+    const input = [
+      {
+        role: "developer",
+        content: [{ type: "input_text", text: systemPrompt }],
+      },
+      ...incoming.map((m) => ({
+        role: m.role === "system" ? "user" : m.role,
+        content: [{ type: "input_text", text: m.content }],
+      })),
+    ];
+
+    // Helper to extract final text from Responses API
+    const extractResponsesText = (data: any): string => {
+      if (typeof data?.output_text === "string" && data.output_text.trim()) {
+        return data.output_text.trim();
+      }
+      const firstMsg =
+        Array.isArray(data?.output) ? data.output.find((x: any) => x?.type === "message") : null;
+      const parts = Array.isArray(firstMsg?.content) ? firstMsg.content : [];
+      const texts = parts
+        .map((c: any) => c?.text || c?.output_text || c?.input_text)
+        .filter((t: any) => typeof t === "string" && t.trim().length > 0);
+      return texts.join("\n").trim();
+    };
 
     try {
-      const resp = await fetch("https://api.openai.com/v1/chat/completions", {
+      const payload = {
+        model, // "o4-mini"
+        input,
+        reasoning: { effort: "high", summary: "auto" },
+        text: { format: { type: "text" } },
+        tools: [] as any[],
+        store: true,
+        include: ["reasoning.encrypted_content", "web_search_call.action.sources"],
+        // Optional cap; set if you want a hard ceiling (otherwise omit):
+        // max_output_tokens: 1500,
+      };
+
+      const resp = await fetch("https://api.openai.com/v1/responses", {
         method: "POST",
         headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ model, messages, max_tokens: 500, temperature: 0.7 }),
+        body: JSON.stringify(payload),
       });
 
+      const errBody = await (resp.ok ? Promise.resolve("") : resp.text().catch(() => ""));
       if (!resp.ok) {
-        const errText = await resp.text().catch(() => "");
-        throw new HttpsError("internal", `OpenAI error: ${resp.status} ${resp.statusText} ${errText}`.trim());
+        if (resp.status === 404 || /model.*not.*found/i.test(errBody)) {
+          throw new HttpsError("failed-precondition", `Model "${model}" is not available to this API key.`);
+        }
+        throw new HttpsError("internal", `OpenAI ${resp.status} ${resp.statusText}: ${errBody.slice(0, 800)}`);
       }
 
-      const data = (await resp.json()) as { choices?: Array<{ message?: { content?: string } }> };
-      const text = data?.choices?.[0]?.message?.content ?? "";
-      if (!text) throw new HttpsError("internal", "No content returned from OpenAI.");
+      const data = await resp.json();
+      const text = extractResponsesText(data);
+      if (!text) {
+        throw new HttpsError("internal", "No content returned from OpenAI (responses).");
+      }
 
       return { ok: true, text, model };
     } catch (e: any) {
       if (e instanceof HttpsError) throw e;
-      throw new HttpsError("internal", `OpenAI call failed: ${e?.message || e}`);
+      throw new HttpsError("internal", `OpenAI call failed: ${e?.message || String(e)}`);
     }
   }
 );
