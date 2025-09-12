@@ -70,17 +70,33 @@ class FunctionsService {
     return (data['messageId'] as String?) ?? '';
   }
 
-  /// 🔥 Server-side OpenAI proxy
+  /// 🔥 Server-side OpenAI proxy (UPDATED: supports chatId + files)
+  ///
+  /// - [messages]: same as before (we still send single-turn content upstream).
+  /// - [chatId]: required so the server can remember and re-include prior file_ids.
+  /// - [files]: optional list of `{ 'filename': 'x.pdf', 'base64': '...' }`.
   Future<String> callOpenAI({
     required List<Map<String, dynamic>> messages,
+    required String chatId,
+    List<Map<String, String>> files = const [],
   }) async {
     await _ensureAuthFresh();
-    final callable = _fx.httpsCallable('callOpenAI');
-    final res = await callable.call(<String, dynamic>{
+    final callable = _fx.httpsCallable(
+      'callOpenAI',
+      options: HttpsCallableOptions(
+        timeout: const Duration(seconds: 230), // must be < server’s 240s
+      ),
+    );
+    final payload = <String, dynamic>{
       'messages': messages,
-    });
+      'chatId': chatId,
+    };
+    if (files.isNotEmpty) {
+      payload['files'] = files;
+    }
+
+    final res = await callable.call(payload);
     final data = res.data as Map<dynamic, dynamic>;
-    // ⬅️ reads 'text' (matches your cloud function)
     return (data['text'] as String?) ?? '';
   }
 

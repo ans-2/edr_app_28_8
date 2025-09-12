@@ -747,16 +747,23 @@ export const deleteChat = onCall<DeleteChatData>(
 );
 
 /* ------------------------------------------------------------------ */
-/* OpenAI callable                                                    */
+/* OpenAI callable — now supports PDF/image upload via files[]        */
 /* ------------------------------------------------------------------ */
 type Role = "system" | "user" | "assistant";
-type CallOpenAIData =
-  | { messages?: Array<{ role: Role; content: string }>; userPrompt?: string }
-  | { userPrompt?: string; messages?: Array<{ role: Role; content: string }> };
+type UploadedClientFile = { filename: string; base64: string };
+
+type CallOpenAIData = {
+  messages?: Array<{ role: Role; content: string }>;
+  userPrompt?: string;
+  // NEW: optional file uploads coming from the client (base64-encoded)
+  files?: UploadedClientFile[];
+  // NEW: helps us associate uploaded file_ids with a chat for debugging
+  chatId?: string;
+};
 type CallOpenAIResult = { ok: true; text: string; model: string };
 
 export const callOpenAI = onCall<CallOpenAIData>(
-  { region: "us-central1", timeoutSeconds: 120, memory: "256MiB" },
+  { region: "us-central1", timeoutSeconds: 240, memory: "512MiB" },
   async (request: CallableRequest<CallOpenAIData>): Promise<CallOpenAIResult> => {
     const uid = request.auth?.uid;
     if (!uid) throw new HttpsError("unauthenticated", "Sign-in required");
@@ -791,10 +798,64 @@ export const callOpenAI = onCall<CallOpenAIData>(
       throw new HttpsError("invalid-argument", "Provide messages[] or userPrompt.");
     }
 
-    // ---- Build Responses API input exactly like your Python reference ----
-    // - systemPrompt becomes developer message
-    // - map any residual 'system' messages to 'user' (Responses doesn’t need a second system role)
-    const input = [
+    // ---- OPTIONAL: files (PDFs/images) from the client ----
+    const clientFiles = Array.isArray(request.data?.files) ? request.data!.files! : [];
+    const chatId = (request.data?.chatId || "").toString().trim() || null;
+
+    // Helper: upload a single file to OpenAI /v1/files and return file_id
+    async function uploadToOpenAI(file: UploadedClientFile): Promise<string> {
+      // Node 18+ has FormData/Blob globally
+      const form = new FormData();
+      // IMPORTANT: purpose "assistants" is accepted for Responses file usage
+      form.append("purpose", "assistants");
+      const bytes = Buffer.from(file.base64, "base64");
+      const blob = new Blob([bytes]);
+      form.append("file", blob, file.filename);
+
+      const r = await fetch("https://api.openai.com/v1/files", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${key}` },
+        body: form as any,
+      });
+      if (!r.ok) {
+        const t = await r.text().catch(() => "");
+        throw new HttpsError("internal", `OpenAI files upload failed (${r.status}): ${t.slice(0, 500)}`);
+      }
+      const j = await r.json();
+      const fid = (j?.id || "").toString();
+      if (!fid) throw new HttpsError("internal", "OpenAI files upload returned no file id.");
+      return fid;
+    }
+
+    // Upload all client files in parallel (if any)
+    let uploadedFileIds: string[] = [];
+    if (clientFiles.length > 0) {
+      try {
+        uploadedFileIds = await Promise.all(clientFiles.map(uploadToOpenAI));
+      } catch (e: any) {
+        // Surface upload errors clearly to the app
+        if (e instanceof HttpsError) throw e;
+        throw new HttpsError("internal", `File upload error: ${e?.message || String(e)}`);
+      }
+
+      // Optional: persist a tiny record under the chat for debugging/audit
+      if (chatId) {
+        const ref = db.collection("users").doc(uid).collection("chats").doc(chatId).collection("meta").doc("files");
+        await ref.set(
+          {
+            lastUploadedAt: admin.firestore.FieldValue.serverTimestamp(),
+            lastFileIds: uploadedFileIds,
+          },
+          { merge: true }
+        );
+      }
+    }
+
+    // ---- Build Responses API input exactly like your Playground setup ----
+    // - systemPrompt → developer message
+    // - each incoming message → {role, content:[{type:"input_text", text:...}]}
+    // - each uploaded file → add an {type:"input_file", file_id} **to the last user turn**
+    const input: any[] = [
       {
         role: "developer",
         content: [{ type: "input_text", text: systemPrompt }],
@@ -804,6 +865,20 @@ export const callOpenAI = onCall<CallOpenAIData>(
         content: [{ type: "input_text", text: m.content }],
       })),
     ];
+
+    // Attach files to the final user turn if we have any
+    if (uploadedFileIds.length > 0) {
+      // find last user message (or just push onto the last message)
+      for (let i = input.length - 1; i >= 0; i--) {
+        if (input[i]?.role === "user") {
+          const arr = Array.isArray(input[i].content) ? input[i].content : (input[i].content = []);
+          for (const fid of uploadedFileIds) {
+            arr.push({ type: "input_file", file_id: fid });
+          }
+          break;
+        }
+      }
+    }
 
     // Helper to extract final text from Responses API
     const extractResponsesText = (data: any): string => {
@@ -828,8 +903,6 @@ export const callOpenAI = onCall<CallOpenAIData>(
         tools: [] as any[],
         store: true,
         include: ["reasoning.encrypted_content", "web_search_call.action.sources"],
-        // Optional cap; set if you want a hard ceiling (otherwise omit):
-        // max_output_tokens: 1500,
       };
 
       const resp = await fetch("https://api.openai.com/v1/responses", {

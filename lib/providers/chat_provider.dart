@@ -1,6 +1,7 @@
 // lib/providers/chat_provider.dart
 import 'dart:async';
 import 'dart:typed_data';
+import 'dart:convert'; // base64
 
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
@@ -8,14 +9,14 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 
 import 'package:edr_app/models/chat_message.dart';
-import 'package:edr_app/services/openai_service.dart';
+// REMOVED: import 'package:edr_app/services/openai_service.dart';
 import 'package:edr_app/services/chat_service.dart';
 import 'package:edr_app/services/functions_service.dart';
 
 /// Manages chat state, streams history from Firestore,
 /// and uses Cloud Functions for ALL writes (usage-enforced).
 class ChatProvider extends ChangeNotifier {
-  final OpenAIService _openAIService = OpenAIService();
+  // REMOVED: final OpenAIService _openAIService = OpenAIService();
 
   // UI / local state
   final List<ChatMessage> _messages = [];
@@ -26,7 +27,7 @@ class ChatProvider extends ChangeNotifier {
   int _userMessageCount = 0;
   int _fileUploadCount = 0;
 
-  // File picker state
+  // File picker state (single quick-pick convenience)
   String? _uploadedFileName;
   Uint8List? _uploadedFileBytes;
 
@@ -128,7 +129,6 @@ class ChatProvider extends ChangeNotifier {
   }
 
   // ===== File picker APIs (kept for UploadScreen) =====
-
   Future<void> pickFile() async {
     try {
       final result = await FilePicker.platform.pickFiles(
@@ -186,11 +186,14 @@ class ChatProvider extends ChangeNotifier {
   // ===== Send message: server-enforced usage + model + persist assistant =====
   Future<void> sendMessage(
     String text, {
+    // legacy single-file path (still supported)
     String? filePath,
     Uint8List? fileBytes,
-    String? relevantPages,
-    String? slabPages,
-    int filesCount = 0,
+    // new multi-file path: list of { filename, base64 }
+    List<Map<String, String>> files = const [],
+    int filesCount = 0, // optional override for usage (else uses files.length)
+    String? relevantPages, // kept for future metadata usage
+    String? slabPages,     // kept for future metadata usage
   }) async {
     setError(null);
     _assertReady();
@@ -200,9 +203,23 @@ class ChatProvider extends ChangeNotifier {
       await selectChat(id);
     }
 
-    // Local-only UI counters (no longer used by Usage screen, but harmless)
+    // Local-only UI counters
     _userMessageCount++;
-    if (filePath != null && fileBytes != null) _fileUploadCount++;
+
+    // Determine actual files list we’ll send to server
+    final List<Map<String, String>> filesPayload = [...files];
+    if (filesPayload.isEmpty && fileBytes != null && fileBytes.isNotEmpty) {
+      final fname = (filePath == null || filePath.trim().isEmpty)
+          ? 'upload.pdf'
+          : filePath.split('/').last;
+      filesPayload.add({
+        'filename': fname,
+        'base64': base64Encode(fileBytes),
+      });
+    }
+
+    // Update local counter for UI
+    _fileUploadCount += filesPayload.length;
 
     _isLoading = true;
     notifyListeners();
@@ -211,7 +228,7 @@ class ChatProvider extends ChangeNotifier {
     try {
       final effectiveFilesCount = (filesCount > 0)
           ? filesCount
-          : ((filePath != null && fileBytes != null) ? 1 : 0);
+          : filesPayload.length;
 
       await FunctionsService().sendMessage(
         chatId: _currentChatId!,
@@ -219,11 +236,9 @@ class ChatProvider extends ChangeNotifier {
         filesCount: effectiveFilesCount,
       );
     } on FirebaseFunctionsException catch (e) {
-      // Quota / auth / billing issue errors come from sendMessage()
       if (e.code == 'resource-exhausted') {
         setError('You have reached your period limit. Please upgrade your plan.');
       } else if (e.code == 'failed-precondition') {
-        // Our backend uses this for billing issues (Option B)
         setError('Billing issue detected. Please update your payment method to continue.');
       } else if (e.code == 'unauthenticated') {
         setError('Please sign in again.');
@@ -232,7 +247,7 @@ class ChatProvider extends ChangeNotifier {
       }
       _isLoading = false;
       notifyListeners();
-      return; // do not proceed to OpenAI call if send failed
+      return;
     } catch (e) {
       setError("Failed to send your message: ${e.toString()}");
       _isLoading = false;
@@ -242,10 +257,15 @@ class ChatProvider extends ChangeNotifier {
 
     // ---- 2) Get AI response & persist assistant message ----
     try {
-      final aiText = await _openAIService.getChatCompletion([
-        ..._messages,
-        ChatMessage(text: text, isUserMessage: true),
-      ]);
+      final List<Map<String, dynamic>> payloadMessages = [
+        {'role': 'user', 'content': text},
+      ];
+
+      final aiText = await FunctionsService().callOpenAI(
+        messages: payloadMessages,
+        chatId: _currentChatId!,
+        files: filesPayload,
+      );
 
       if (aiText.trim().isEmpty) {
         setError('The assistant returned an empty response. Please try again.');
@@ -259,9 +279,7 @@ class ChatProvider extends ChangeNotifier {
         text: aiText,
       );
     } on FirebaseFunctionsException catch (e) {
-      // Errors here are from callOpenAI/addAssistantMessage
       if (e.code == 'failed-precondition') {
-        // e.g., missing OPENAI_API_KEY on the server
         setError('Service is not fully configured. Please try again later.');
       } else if (e.code == 'unauthenticated') {
         setError('Please sign in again.');

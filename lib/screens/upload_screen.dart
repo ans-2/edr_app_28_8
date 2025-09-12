@@ -6,6 +6,7 @@ import 'package:edr_app/providers/chat_provider.dart';
 import 'package:edr_app/providers/auth_provider.dart';
 import 'package:edr_app/widgets/chat_drawer.dart';
 import 'dart:typed_data'; // Required for Uint8List
+import 'dart:convert'; // <-- added for base64Encode
 import 'package:syncfusion_flutter_pdfviewer/pdfviewer.dart'; // Import PDF viewer
 
 /// A class to hold the state for each document upload section.
@@ -198,7 +199,7 @@ class _UploadScreenState extends State<UploadScreen>
 
     String combinedMessage = "";
     bool hasContent = false;
-    List<Map<String, dynamic>> filesToSend = [];
+    final List<Map<String, dynamic>> filesToSend = [];
 
     // Construct the combined message and gather files
     for (var i = 0; i < _documentSections.length; i++) {
@@ -249,13 +250,22 @@ class _UploadScreenState extends State<UploadScreen>
     }
 
     if (!hasContent) {
-      // Use the same snackbar feel as other screens
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
             content: Text('Please upload a file or enter details before sending.')),
       );
       return;
     }
+
+    // Prepare files for ChatProvider (filename + base64)
+    final List<Map<String, String>> filesPayload = filesToSend.map((f) {
+      final name = (f['fileName'] as String);
+      final bytes = f['fileBytes'] as Uint8List;
+      return {
+        'filename': name,
+        'base64': base64Encode(bytes),
+      };
+    }).toList();
 
     // Clear UI inputs and reset state *before* sending to AI
     _integratedMessageController.clear();
@@ -277,16 +287,15 @@ class _UploadScreenState extends State<UploadScreen>
       _reinitializeTabController();
     });
 
-    // Send the message to the chat provider (pass filesCount so server usage increments correctly)
+    // Send the message to the chat provider (multi-file aware)
     chatProvider.sendMessage(
       combinedMessage,
-      filePath: filesToSend.isNotEmpty ? filesToSend.first['fileName'] : null,
-      fileBytes: filesToSend.isNotEmpty ? filesToSend.first['fileBytes'] : null,
-      filesCount: filesToSend.length,
+      files: filesPayload,
+      filesCount: filesPayload.length,
     );
 
     // 👉 Immediately switch to Chat tab so the user sees the conversation
-  widget.onSentNavigateToChat?.call();
+    widget.onSentNavigateToChat?.call();
     _integratedMessageFocusNode.requestFocus();
   }
 
@@ -301,7 +310,6 @@ class _UploadScreenState extends State<UploadScreen>
         SizedBox(
           width: _documentSectionWidth,
           child: Container(
-            // Spacing aligned with your latest changes
             margin:
                 const EdgeInsets.symmetric(horizontal: 20.0, vertical: 20.0),
             padding: const EdgeInsets.all(16.0),
@@ -310,7 +318,6 @@ class _UploadScreenState extends State<UploadScreen>
               borderRadius: BorderRadius.circular(12.0),
               border: Border.all(color: _border, width: 1.0),
               boxShadow: const [
-                // Keep shadows subtle to match UsageScreen
                 BoxShadow(
                   color: Color.fromRGBO(0, 0, 0, 0.4),
                   spreadRadius: 1,
@@ -328,7 +335,7 @@ class _UploadScreenState extends State<UploadScreen>
                     children: [
                       _buildStyledTextField(
                         controller: section.relevantDocController,
-                        hintText: 'Relevant doc:',
+                        hintText: 'Relevant pages:',
                       ),
                       const Divider(
                           color: Colors.white24, height: 30, thickness: 1),
@@ -462,7 +469,7 @@ class _UploadScreenState extends State<UploadScreen>
     return TextField(
       controller: controller,
       style: const TextStyle(color: _text, fontSize: 14),
-      onTapOutside: (_) => _dismissKeyboard(), // dismiss keyboard on outside tap
+      onTapOutside: (_) => _dismissKeyboard(),
       decoration: const InputDecoration(
         isDense: true,
         contentPadding: EdgeInsets.zero,
@@ -532,7 +539,6 @@ class _UploadScreenState extends State<UploadScreen>
           borderRadius: BorderRadius.circular(10.0),
           child: LayoutBuilder(
             builder: (context, constraints) {
-              // Ensure the viewer never overflows the available box
               return Stack(
                 children: [
                   SizedBox(
@@ -557,8 +563,7 @@ class _UploadScreenState extends State<UploadScreen>
                             child: Container(
                               margin: const EdgeInsets.only(left: 8),
                               decoration: BoxDecoration(
-                                color:
-                                    Colors.black.withValues(alpha: 0.4),
+                                color: Colors.black.withValues(alpha: 0.4),
                                 shape: BoxShape.circle,
                               ),
                               child: IconButton(
@@ -581,8 +586,7 @@ class _UploadScreenState extends State<UploadScreen>
                             child: Container(
                               margin: const EdgeInsets.only(right: 8),
                               decoration: BoxDecoration(
-                                color:
-                                    Colors.black.withValues(alpha: 0.4),
+                                color: Colors.black.withValues(alpha: 0.4),
                                 shape: BoxShape.circle,
                               ),
                               child: IconButton(
@@ -656,7 +660,6 @@ class _UploadScreenState extends State<UploadScreen>
           borderRadius: BorderRadius.circular(10.0),
           child: LayoutBuilder(
             builder: (context, constraints) {
-              // Keep image fully inside the box
               return SizedBox(
                 width: constraints.maxWidth,
                 height: constraints.maxHeight,
@@ -742,9 +745,9 @@ class _UploadScreenState extends State<UploadScreen>
           builder: (ctx) => IconButton(
             icon: const Icon(Icons.menu_rounded, color: _text, size: 28),
             onPressed: () {
-              FocusScope.of(ctx).unfocus(); // dismiss keyboard first
+              FocusScope.of(ctx).unfocus();
               WidgetsBinding.instance.addPostFrameCallback((_) {
-                Scaffold.of(ctx).openDrawer(); // then open drawer
+                Scaffold.of(ctx).openDrawer();
               });
             },
             tooltip: 'Chats',
@@ -760,8 +763,6 @@ class _UploadScreenState extends State<UploadScreen>
           ),
         ),
         centerTitle: true,
-
-        // New Chat pill (kept simple; no deprecated MaterialStateProperty)
         actions: [
           Padding(
             padding: const EdgeInsets.only(right: 8.0),
@@ -785,9 +786,7 @@ class _UploadScreenState extends State<UploadScreen>
                   foregroundColor: _text,
                 ),
                 onPressed: () async {
-                  // Hide keyboard if open
                   FocusScope.of(context).unfocus();
-
                   try {
                     await context.read<ChatProvider>().newChat();
                     if (!mounted) return;
@@ -806,8 +805,6 @@ class _UploadScreenState extends State<UploadScreen>
           ),
         ],
       ),
-
-      // Drawer (same widget and behavior pattern as ChatScreen)
       drawer: ChatDrawer(
         uid: auth.user?.uid,
         currentChatId: chatProvider.currentChatId,
@@ -820,18 +817,15 @@ class _UploadScreenState extends State<UploadScreen>
           await context.read<ChatProvider>().newChat();
         },
       ),
-
-      // NEW: also dismiss focus when the drawer begins opening
       onDrawerChanged: (isOpen) {
         if (isOpen) {
           FocusScope.of(context).unfocus();
         }
       },
-
       body: GestureDetector(
         behavior: HitTestBehavior.translucent,
         onTap: _dismissKeyboard,
-        onPanDown: (_) => _dismissKeyboard(), // also dismiss on drag
+        onPanDown: (_) => _dismissKeyboard(),
         child: Column(
           children: [
             // Document Input Sections (Horizontal Scroll)
@@ -874,8 +868,6 @@ class _UploadScreenState extends State<UploadScreen>
                       ),
                     ),
                   ),
-
-                  // Buttons for Add Document and Send
                   const SizedBox(height: 8),
                   Row(
                     children: [
@@ -956,14 +948,13 @@ class _UploadScreenState extends State<UploadScreen>
               ),
             ),
             const SizedBox(height: 12),
-
             // File Preview Area (Tabbed for multiple documents)
             Flexible(
-              fit: FlexFit.loose, // allows shrink when keyboard is up
+              fit: FlexFit.loose,
               child: ConstrainedBox(
                 constraints: BoxConstraints(
                   minHeight: 220.0,
-                  maxHeight: previewMaxHeight, // cap to avoid overflow
+                  maxHeight: previewMaxHeight,
                 ),
                 child: Column(
                   children: [
