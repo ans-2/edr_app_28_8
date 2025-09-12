@@ -2,11 +2,14 @@
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-
+import 'package:edr_app/services/functions_service.dart';
+import 'package:cloud_functions/cloud_functions.dart'; // for FirebaseFunctionsException messages
 import 'package:edr_app/models/chat_message.dart';
 import 'package:edr_app/providers/chat_provider.dart';
 import 'package:edr_app/providers/auth_provider.dart';
 import 'package:edr_app/widgets/chat_drawer.dart';
+import 'package:flutter_markdown/flutter_markdown.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 /// The main chat interface screen with a cutting-edge design,
 /// including a display for the latest AI output and an integrated console-style chat display.
@@ -144,17 +147,64 @@ class _ChatScreenState extends State<ChatScreen> {
         centerTitle: true,
         actions: [
           IconButton(
-            icon:
-                const Icon(Icons.delete_forever_rounded, color: _textMuted),
-            tooltip: 'Clear Chat (local view)',
-            onPressed: () {
-              chatProvider.clearChat(); // clears local list; cloud history remains
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Chat view cleared (cloud history is preserved).'),
-                ),
-              );
-            },
+            icon: const Icon(Icons.delete_forever_rounded, color: _textMuted),
+            tooltip: 'Delete chat',
+            onPressed: chatProvider.isLoading || chatProvider.currentChatId == null
+                ? null
+                : () async {
+                    // dismiss keyboard just in case
+                    FocusScope.of(context).unfocus();
+
+                    final confirm = await showDialog<bool>(
+                      context: context,
+                      builder: (_) => AlertDialog(
+                        backgroundColor: _card,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        title: const Text('Delete this chat?', style: TextStyle(color: Colors.white)),
+                        content: const Text(
+                          'This will delete the chat and all its messages. This action cannot be undone.',
+                          style: TextStyle(color: Colors.white70),
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.of(context).pop(false),
+                            child: const Text('Cancel'),
+                          ),
+                          TextButton(
+                            onPressed: () => Navigator.of(context).pop(true),
+                            child: const Text('Delete', style: TextStyle(color: Colors.redAccent)),
+                          ),
+                        ],
+                      ),
+                    );
+
+                    if (confirm != true) return;
+
+                    try {
+                      final id = chatProvider.currentChatId!;
+                      // delete in the backend (recursive)
+                      await FunctionsService().deleteChat(chatId: id);
+
+                      // create a fresh chat and open it
+                      final newId = await FunctionsService().createChat(title: 'New chat');
+                      await context.read<ChatProvider>().selectChat(newId);
+
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Chat deleted. New chat started.')),
+                      );
+                    } on FirebaseFunctionsException catch (e) {
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Delete failed: ${e.message ?? e.code}')),
+                      );
+                    } catch (e) {
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Delete failed: $e')),
+                      );
+                    }
+                  },
           ),
         ],
       ),
@@ -215,16 +265,45 @@ class _ChatScreenState extends State<ChatScreen> {
                         duration: const Duration(milliseconds: 300),
                         transitionBuilder: (child, anim) =>
                             FadeTransition(opacity: anim, child: child),
-                        child: Text(
-                          latestAiResponse?.text ??
-                              "Responses will be displayed here...",
+                        child: MarkdownBody(
                           key: ValueKey(latestAiResponse?.text ?? 'initial'),
-                          style: const TextStyle(
-                            color: _text,
-                            fontSize: 17,
-                            fontWeight: FontWeight.w400,
-                            height: 1.5,
-                            fontFamily: 'monospace',
+                          data: latestAiResponse?.text ?? "Responses will be displayed here...",
+                          selectable: true,               // allow copy/select
+                          softLineBreak: true,            // respect AI line breaks
+                          onTapLink: (text, href, title) {
+                            if (href != null) launchUrl(Uri.parse(href), mode: LaunchMode.externalApplication);
+                          },
+                          styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
+                            p: const TextStyle(fontSize: 15.5, height: 1.45, color: _text),
+                            h1: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: _text),
+                            h2: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: _text),
+                            h3: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: _text),
+                            em: const TextStyle(fontStyle: FontStyle.italic, color: _text),
+                            strong: const TextStyle(fontWeight: FontWeight.w800, color: _text),
+                            code: const TextStyle(fontFamily: 'monospace', fontSize: 13, color: _text),
+                            codeblockPadding: const EdgeInsets.all(10),
+                            codeblockDecoration: BoxDecoration(
+                              color: Color(0xFF151515),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: Colors.white24),
+                            ),
+                            blockquotePadding: const EdgeInsets.all(10),
+                            blockquoteDecoration: const BoxDecoration(
+                              color: Color(0xFF151515),
+                              border: Border(left: BorderSide(color: Colors.white54, width: 3)),
+                            ),
+                            horizontalRuleDecoration: const BoxDecoration(
+                              border: Border(top: BorderSide(color: Colors.white24, width: 1)),
+                            ),
+                            listBullet: const TextStyle(color: _text),
+                            tableBorder: TableBorder.all(color: Colors.white24),
+                            tableHead: const TextStyle(fontWeight: FontWeight.w700, color: _text),
+                            tableBody: const TextStyle(color: _text),
+                            a: const TextStyle(
+                              color: _accentBlue,
+                              decoration: TextDecoration.underline,
+                              decorationColor: _accentBlue,
+                            ),
                           ),
                         ),
                       ),

@@ -15,6 +15,9 @@ class UsageScreen extends StatelessWidget {
 
   static const Color _bg = Colors.black;
   static const Color _card = Color(0xFF1F1F1F);
+  static const Color _accentGreen = Color.fromARGB(255, 83, 255, 88); // Accent green color
+  static const Color _accentNeon = Color(0xFF00E5FF);
+  static const Color _accentNeonGlow = Color(0x8000E5FF);
 
   static String _prettyPlan(String tier) {
     switch (tier.toLowerCase()) {
@@ -508,18 +511,32 @@ class UsageScreen extends StatelessWidget {
   }) {
     final child = Container(
       padding: const EdgeInsets.symmetric(vertical: 16.0, horizontal: 12.0),
-      decoration: BoxDecoration(
-        color: _card,
-        borderRadius: BorderRadius.circular(12.0),
-        border: Border.all(color: Colors.white, width: isCurrentPlan ? 2.0 : 1.0),
-        boxShadow: const [
-          BoxShadow(
-            color: Color.fromRGBO(0, 0, 0, 0.54),
-            blurRadius: 4,
-            offset: Offset(0, 2),
-          )
-        ],
+decoration: BoxDecoration(
+  color: _card,
+  borderRadius: BorderRadius.circular(12.0),
+
+  // Border switches to neon only when it's the current plan
+  border: Border.all(
+    color: isCurrentPlan ? _accentNeon : Colors.white,
+    width: isCurrentPlan ? 2.0 : 1.0,
+  ),
+
+  // Add a soft outer glow only when current
+  boxShadow: [
+    const BoxShadow(
+      color: Color.fromRGBO(0, 0, 0, 0.54),
+      blurRadius: 4,
+      offset: Offset(0, 2),
+    ),
+    if (isCurrentPlan)
+      BoxShadow(
+        color: _accentNeonGlow,     // translucent neon
+        blurRadius: 22,             // size of glow
+        spreadRadius: 2,            // thickness
+        offset: const Offset(0, 0), // even glow
       ),
+  ],
+),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -550,13 +567,13 @@ class UsageScreen extends StatelessWidget {
                     child: Row(
                       children: [
                         const Icon(Icons.check_circle_outline_rounded,
-                            color: Colors.white60, size: 14),
+                            color: Color.fromARGB(174, 255, 255, 255), size: 14),
                         const SizedBox(width: 6),
                         Expanded(
                           child: Text(
                             feature,
                             style:
-                                const TextStyle(color: Colors.white60, fontSize: 11),
+                                const TextStyle(color: Color.fromARGB(153, 255, 255, 255), fontSize: 11),
                           ),
                         ),
                       ],
