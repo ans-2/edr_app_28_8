@@ -2,7 +2,7 @@ name: edr_app
 description: A cutting-edge software with file upload.
 publish_to: "none"
 
-version: 1.0.0+1
+version: 1.0.0+4
 
 environment:
   sdk: ">=3.0.0 <4.0.0"
@@ -10,29 +10,15 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-
-  # State management
   provider: ^6.1.5
-
-  # Firebase (Auth + Core)
   firebase_core: ^4.0.0
   firebase_auth: ^6.0.1
-
-  # Google Sign-In
   google_sign_in: ^6.2.1
   sign_in_with_apple: ^7.0.1
   the_apple_sign_in: ^1.1.1
-
-  # Networking
   http: ^1.2.1
-
-  # File picking
   file_picker: ^8.3.7
-
-  # PDF viewing (Syncfusion)
   syncfusion_flutter_pdfviewer: ^30.2.7
-
-  # Icons
   cupertino_icons: ^1.0.6
   curved_navigation_bar: ^1.0.6
   purchases_flutter: ^9.2.3
@@ -40,16 +26,20 @@ dependencies:
   firebase_storage: ^13.0.1
   flutter_markdown: ^0.6.10
   cloud_firestore: ^6.0.0
-
   cloud_functions: ^6.0.0
-
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^3.0.0
+  flutter_launcher_icons: ^0.13.1
 
+# ✅ launcher icon config belongs at the TOP LEVEL (not under dev_dependencies)
+flutter_launcher_icons:
+  ios: true
+  image_path: icon/C_icon.png
+  remove_alpha_ios: true
+
+# ✅ make sure this section exists
 flutter:
   uses-material-design: true
-  # assets:
-  #   - assets/images/
