@@ -197,6 +197,33 @@ class _UploadScreenState extends State<UploadScreen>
   void _sendDocumentContext(ChatProvider chatProvider) async {
     if (chatProvider.isLoading) return;
 
+      // ✅ Require all 3 fields when a file is attached (per section)
+  for (int i = 0; i < _documentSections.length; i++) {
+    final s = _documentSections[i];
+    final hasFile = s.uploadedFileName != null && s.uploadedFileBytes != null;
+
+    if (hasFile) {
+      final rel  = s.relevantDocController.text.trim();
+      final slab = s.slabPgsController.text.trim();
+      final add  = s.additionalCommentsController.text.trim();
+
+      if (rel.isEmpty || slab.isEmpty || add.isEmpty) {
+        // Focus the user on the problematic doc tab and explain what's missing
+        if (_tabController.length > i) {
+          _tabController.animateTo(i);
+        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Please fill Relevant pages, Slab pages, and Additional comments before uploading the Documents.',
+            ),
+          ),
+        );
+        return; // ⛔ stop send
+      }
+    }
+  }
+  
     String combinedMessage = "";
     bool hasContent = false;
     final List<Map<String, dynamic>> filesToSend = [];
