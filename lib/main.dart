@@ -8,13 +8,14 @@ import 'package:edr_app/providers/chat_provider.dart';
 import 'package:edr_app/providers/auth_provider.dart';
 import 'package:edr_app/screens/auth_gate.dart';
 import 'package:edr_app/services/purchase_service.dart'; // ← RevenueCat wrapper
+import 'package:edr_app/ui/loading_overlay.dart'; // ← ADD: global loading overlay
 
 import 'firebase_options.dart'; // <-- use generated options
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-    // Always show the system bars and allow content under a transparent status bar.
+  // Always show the system bars and allow content under a transparent status bar.
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
 
   // Light icons (good for your dark background).
@@ -47,7 +48,7 @@ class MyApp extends StatelessWidget {
         ChangeNotifierProvider(create: (_) => AuthProvider()),
       ],
       child: MaterialApp(
-        debugShowCheckedModeBanner: false,  // 👈 hides the DEBUG banner
+        debugShowCheckedModeBanner: false, // 👈 hides the DEBUG banner
         title: 'ChatSoftware',
         theme: ThemeData(
           brightness: Brightness.dark,
@@ -73,6 +74,15 @@ class MyApp extends StatelessWidget {
           ),
           useMaterial3: true,
         ),
+
+        // ← ADD: mount the global loading overlay above everything
+        builder: (context, child) => Stack(
+          children: [
+            child ?? const SizedBox.shrink(),
+            const LoadingOverlay(),
+          ],
+        ),
+
         home: const AuthGate(),
       ),
     );

@@ -10,6 +10,7 @@ import 'package:edr_app/providers/auth_provider.dart';
 import 'package:edr_app/widgets/chat_drawer.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:edr_app/ui/ui_loading.dart'; // ← ADDED: global loader
 
 /// The main chat interface screen with a cutting-edge design,
 /// including a display for the latest AI output and an integrated console-style chat display.
@@ -95,6 +96,136 @@ class _ChatScreenState extends State<ChatScreen> {
 
   void _dismissKeyboard() => FocusScope.of(context).unfocus();
 
+  // ----- NEW: create / rename / delete helpers with global loader -----
+
+  Future<void> _renameCurrentChat(String chatId) async {
+    final controller = TextEditingController();
+    final formKey = GlobalKey<FormState>();
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _card,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        title: const Text('Rename chat', style: TextStyle(color: Colors.white)),
+        content: Form(
+          key: formKey,
+          child: TextFormField(
+            controller: controller,
+            autofocus: true,
+            style: const TextStyle(color: Colors.white),
+            decoration: const InputDecoration(
+              hintText: 'Enter a new name',
+              hintStyle: TextStyle(color: Colors.white70),
+            ),
+            maxLength: 60,
+            validator: (v) {
+              final t = (v ?? '').trim();
+              if (t.isEmpty) return 'Name cannot be empty';
+              return null;
+            },
+            onFieldSubmitted: (_) => Navigator.of(ctx).pop(true),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () {
+              if (formKey.currentState?.validate() ?? false) {
+                Navigator.of(ctx).pop(true);
+              }
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+
+    if (ok != true) return;
+
+    final newTitle = controller.text.trim();
+    if (newTitle.isEmpty) return;
+
+    try {
+      await UiLoading.wrap(() async {
+        await FunctionsService().renameChat(chatId: chatId, title: newTitle);
+      });
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Chat renamed')),
+      );
+    } on FirebaseFunctionsException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Rename failed: ${e.message ?? e.code}')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Rename failed: $e')),
+      );
+    }
+  }
+
+  Future<void> _confirmAndDeleteChat() async {
+    final chatProvider = context.read<ChatProvider>();
+    if (chatProvider.currentChatId == null) return;
+
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        backgroundColor: _card,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        title: const Text('Delete this chat?', style: TextStyle(color: Colors.white)),
+        content: const Text(
+          'This will delete the chat and all its messages. This action cannot be undone.',
+          style: TextStyle(color: Colors.white70),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Delete', style: TextStyle(color: Colors.redAccent)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm != true) return;
+
+    try {
+      await UiLoading.wrap(() async {
+        final id = chatProvider.currentChatId!;
+        await FunctionsService().deleteChat(chatId: id);
+
+        // create a fresh chat and open it
+        final newId = await FunctionsService().createChat(title: 'New chat');
+        await context.read<ChatProvider>().selectChat(newId);
+      });
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Chat deleted. New chat started.')),
+      );
+    } on FirebaseFunctionsException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Delete failed: ${e.message ?? e.code}')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Delete failed: $e')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final chatProvider = context.watch<ChatProvider>();
@@ -146,65 +277,21 @@ class _ChatScreenState extends State<ChatScreen> {
         ),
         centerTitle: true,
         actions: [
+          // NEW: Rename chat (edit), disabled if no chat selected
+          IconButton(
+            tooltip: 'Rename chat',
+            icon: const Icon(Icons.edit, color: _text),
+            onPressed: (chatProvider.currentChatId == null)
+                ? null
+                : () => _renameCurrentChat(chatProvider.currentChatId!),
+          ),
+          // Existing: Delete chat (now uses global loader)
           IconButton(
             icon: const Icon(Icons.delete_forever_rounded, color: _textMuted),
             tooltip: 'Delete chat',
             onPressed: chatProvider.isLoading || chatProvider.currentChatId == null
                 ? null
-                : () async {
-                    // dismiss keyboard just in case
-                    FocusScope.of(context).unfocus();
-
-                    final confirm = await showDialog<bool>(
-                      context: context,
-                      builder: (_) => AlertDialog(
-                        backgroundColor: _card,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        title: const Text('Delete this chat?', style: TextStyle(color: Colors.white)),
-                        content: const Text(
-                          'This will delete the chat and all its messages. This action cannot be undone.',
-                          style: TextStyle(color: Colors.white70),
-                        ),
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.of(context).pop(false),
-                            child: const Text('Cancel'),
-                          ),
-                          TextButton(
-                            onPressed: () => Navigator.of(context).pop(true),
-                            child: const Text('Delete', style: TextStyle(color: Colors.redAccent)),
-                          ),
-                        ],
-                      ),
-                    );
-
-                    if (confirm != true) return;
-
-                    try {
-                      final id = chatProvider.currentChatId!;
-                      // delete in the backend (recursive)
-                      await FunctionsService().deleteChat(chatId: id);
-
-                      // create a fresh chat and open it
-                      final newId = await FunctionsService().createChat(title: 'New chat');
-                      await context.read<ChatProvider>().selectChat(newId);
-
-                      if (!mounted) return;
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Chat deleted. New chat started.')),
-                      );
-                    } on FirebaseFunctionsException catch (e) {
-                      if (!mounted) return;
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Delete failed: ${e.message ?? e.code}')),
-                      );
-                    } catch (e) {
-                      if (!mounted) return;
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Delete failed: $e')),
-                      );
-                    }
-                  },
+                : _confirmAndDeleteChat,
           ),
         ],
       ),

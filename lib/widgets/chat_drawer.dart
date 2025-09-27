@@ -1,8 +1,10 @@
 // lib/widgets/chat_drawer.dart
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart'; // ← for FirebaseFunctionsException
 import 'package:edr_app/services/chat_service.dart';
 import 'package:edr_app/services/functions_service.dart'; // ← for rename/delete callables
+import 'package:edr_app/ui/ui_loading.dart'; // ← global loader
 
 class ChatDrawer extends StatelessWidget {
   final String? uid;
@@ -39,7 +41,11 @@ class ChatDrawer extends StatelessWidget {
                 'New Chat',
                 style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
               ),
-              onTap: onNewChat,
+              onTap: () async {
+                await UiLoading.wrap(() async {
+                  await onNewChat();
+                });
+              },
             ),
             const Divider(color: Colors.white24, height: 1),
             Expanded(
@@ -143,7 +149,8 @@ class ChatDrawer extends StatelessWidget {
     );
   }
 
-  Future<void> _showRenameDialog(BuildContext context, String chatId, String currentTitle) async {
+  Future<void> _showRenameDialog(
+      BuildContext context, String chatId, String currentTitle) async {
     final controller = TextEditingController(text: currentTitle);
     final formKey = GlobalKey<FormState>();
 
@@ -194,8 +201,12 @@ class ChatDrawer extends StatelessWidget {
       final newTitle = controller.text.trim();
       if (newTitle.isNotEmpty && newTitle != currentTitle) {
         try {
-          await FunctionsService().renameChat(chatId: chatId, title: newTitle);
+          await UiLoading.wrap(() async {
+            await FunctionsService().renameChat(chatId: chatId, title: newTitle);
+          });
           _toast(context, 'Chat renamed');
+        } on FirebaseFunctionsException catch (e) {
+          _toast(context, 'Rename failed: ${e.message ?? e.code}');
         } catch (e) {
           _toast(context, 'Rename failed: $e');
         }
@@ -203,7 +214,8 @@ class ChatDrawer extends StatelessWidget {
     }
   }
 
-  Future<void> _confirmDelete(BuildContext context, String chatId, String title) async {
+  Future<void> _confirmDelete(
+      BuildContext context, String chatId, String title) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) {
@@ -231,13 +243,18 @@ class ChatDrawer extends StatelessWidget {
 
     if (ok == true) {
       try {
-        await FunctionsService().deleteChat(chatId: chatId);
-        _toast(context, 'Chat deleted');
+        await UiLoading.wrap(() async {
+          await FunctionsService().deleteChat(chatId: chatId);
 
-        // If we deleted the currently selected chat, auto-select the newest remaining one.
-        if (currentChatId == chatId && uid != null) {
-          await _selectNewestChatAfterDelete(context, uid!);
-        }
+          // If we deleted the currently selected chat, auto-select the newest remaining one.
+          if (currentChatId == chatId && uid != null) {
+            await _selectNewestChatAfterDelete(context, uid!);
+          }
+        });
+
+        _toast(context, 'Chat deleted');
+      } on FirebaseFunctionsException catch (e) {
+        _toast(context, 'Delete failed: ${e.message ?? e.code}');
       } catch (e) {
         _toast(context, 'Delete failed: $e');
       }
@@ -245,7 +262,8 @@ class ChatDrawer extends StatelessWidget {
   }
 
   /// After deleting the current chat, pick the most recently updated chat if any.
-  Future<void> _selectNewestChatAfterDelete(BuildContext context, String uid) async {
+  Future<void> _selectNewestChatAfterDelete(
+      BuildContext context, String uid) async {
     try {
       final qs = await FirebaseFirestore.instance
           .collection('users')

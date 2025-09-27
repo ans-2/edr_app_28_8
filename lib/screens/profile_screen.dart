@@ -8,6 +8,7 @@ import 'package:flutter/services.dart'; // ← NEW: for PlatformException
 import 'dart:io' show Platform;
 import 'package:url_launcher/url_launcher.dart';
 import 'package:edr_app/providers/auth_provider.dart' as app_auth; // avoid clash with firebase's AuthProvider
+import 'package:edr_app/ui/ui_loading.dart'; // ← ADDED: global loading helper
 
 /* ---------- Shared style (aligned with Usage/Upload/Chat) ---------- */
 const Color kBg = Colors.black;                 // same as Upload/Chat _bg
@@ -124,8 +125,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Future<void> _restorePurchases(BuildContext context) async {
     try {
-      // This respects your RC policy (no transfer on restore).
-      await Purchases.restorePurchases();
+      // Show global loader during the store/Network work.
+      await UiLoading.wrap(() async {
+        await Purchases.restorePurchases();
+        await Purchases.syncPurchases();
+      });
+
       if (!mounted) return;
 
       await _showInfoDialog(
@@ -214,7 +219,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     _SettingsTile(
                       icon: Icons.restore,
                       title: 'Restore Purchases',
-                      onTap: () => _restorePurchases(context), // ← now friendly
+                      onTap: () => _restorePurchases(context), // ← now shows global loader
                     ),
                     const _Separator(),
                   ],

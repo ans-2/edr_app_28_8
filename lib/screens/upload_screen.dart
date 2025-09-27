@@ -1,5 +1,5 @@
 // lib/screens/upload_screen.dart
-
+import 'package:edr_app/ui/ui_loading.dart'; // ← NEW: global loading overlay
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:edr_app/providers/chat_provider.dart';
@@ -758,7 +758,9 @@ class _UploadScreenState extends State<UploadScreen>
                 onPressed: () async {
                   FocusScope.of(context).unfocus();
                   try {
-                    await context.read<ChatProvider>().newChat();
+                      await UiLoading.wrap(() async {
+                      await context.read<ChatProvider>().newChat();
+                    });
                     if (!mounted) return;
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(content: Text('New chat created')),
@@ -801,8 +803,8 @@ class _UploadScreenState extends State<UploadScreen>
           children: [
             // Document Input Sections (NOW RESPONSIVE)
             Container(
-              margin: const EdgeInsets.symmetric(horizontal: 1.0, vertical: 1.0),
-              padding: const EdgeInsets.all(.0),
+              margin: const EdgeInsets.symmetric(horizontal: 0.0, vertical: 0.0),
+              padding: const EdgeInsets.all(10.0),
               decoration: BoxDecoration(
                 color: _card,
                 borderRadius: BorderRadius.circular(1.0),

@@ -7,6 +7,7 @@ import 'package:cloud_functions/cloud_functions.dart';
 import 'package:purchases_flutter/purchases_flutter.dart';
 
 import 'package:edr_app/services/purchase_service.dart';
+import 'package:edr_app/ui/ui_loading.dart'; // ← ADDED: global loading helper
 
 class UsageScreen extends StatelessWidget {
   const UsageScreen({super.key});
@@ -76,9 +77,11 @@ class UsageScreen extends StatelessWidget {
     }
 
     try {
-      await action();                 // purchasePlus / purchasePro / restore
-      await Purchases.syncPurchases();
-      await _refreshFromServer();
+      await UiLoading.wrap(() async {
+        await action();                 // purchasePlus / purchasePro
+        await Purchases.syncPurchases();
+        await _refreshFromServer();
+      });
       messenger.showSnackBar(
         const SnackBar(content: Text('Success! Your plan is now active.')),
       );
@@ -86,7 +89,7 @@ class UsageScreen extends StatelessWidget {
       messenger.showSnackBar(
         SnackBar(content: Text(_friendly(e.code, e.message))),
       );
-    } catch (e) {
+    } catch (_) {
       messenger.showSnackBar(
         const SnackBar(content: Text('Something went wrong. Please try again.')),
       );
@@ -99,7 +102,8 @@ class UsageScreen extends StatelessWidget {
     final nav = Navigator.of(context);
 
     try {
-      final offerings = await Purchases.getOfferings();
+      // Show loader while fetching offerings.
+      final offerings = await UiLoading.wrap(() => Purchases.getOfferings());
       final offering = offerings.current;
 
       if (offering == null || offering.availablePackages.isEmpty) {
