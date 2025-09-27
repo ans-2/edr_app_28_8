@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:edr_app/services/functions_service.dart';
 import 'package:cloud_functions/cloud_functions.dart'; // for FirebaseFunctionsException messages
+import 'package:cloud_firestore/cloud_firestore.dart'; // ← ADDED: to read current chat title
 import 'package:edr_app/models/chat_message.dart';
 import 'package:edr_app/providers/chat_provider.dart';
 import 'package:edr_app/providers/auth_provider.dart';
@@ -96,7 +97,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   void _dismissKeyboard() => FocusScope.of(context).unfocus();
 
-  // ----- NEW: create / rename / delete helpers with global loader -----
+  // ----- create / rename / delete helpers with global loader -----
 
   Future<void> _renameCurrentChat(String chatId) async {
     final controller = TextEditingController();
@@ -266,26 +267,53 @@ class _ChatScreenState extends State<ChatScreen> {
             },
           ),
         ),
-        title: const Text(
-          'CHAT',
-          style: TextStyle(
-            color: _text,
-            fontWeight: FontWeight.w700,
-            fontSize: 24,
-            letterSpacing: 0.5,
-          ),
-        ),
+        // ← live chat title (falls back to "CHAT"/"Untitled")
+        title: (chatProvider.currentChatId != null && auth.user != null)
+            ? StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                stream: FirebaseFirestore.instance
+                    .collection('users')
+                    .doc(auth.user!.uid)
+                    .collection('chats')
+                    .doc(chatProvider.currentChatId)
+                    .snapshots(),
+                builder: (context, snap) {
+                  final raw = snap.data?.data()?['title'];
+                  final title = (raw is String && raw.trim().isNotEmpty)
+                      ? raw.trim()
+                      : 'Untitled';
+                  return Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: _text,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 24,
+                      letterSpacing: 0.5,
+                    ),
+                  );
+                },
+              )
+            : const Text(
+                'CHAT',
+                style: TextStyle(
+                  color: _text,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 24,
+                  letterSpacing: 0.5,
+                ),
+              ),
         centerTitle: true,
         actions: [
-          // NEW: Rename chat (edit), disabled if no chat selected
+          // Rename chat (disabled while busy or no chat)
           IconButton(
             tooltip: 'Rename chat',
             icon: const Icon(Icons.edit, color: _text),
-            onPressed: (chatProvider.currentChatId == null)
+            onPressed: (chatProvider.currentChatId == null || chatProvider.isLoading)
                 ? null
                 : () => _renameCurrentChat(chatProvider.currentChatId!),
           ),
-          // Existing: Delete chat (now uses global loader)
+          // Delete chat (already guarded by busy/null)
           IconButton(
             icon: const Icon(Icons.delete_forever_rounded, color: _textMuted),
             tooltip: 'Delete chat',
@@ -296,10 +324,11 @@ class _ChatScreenState extends State<ChatScreen> {
         ],
       ),
 
-      // Left drawer (same widget/file)
+      // Left drawer
       drawer: ChatDrawer(
         uid: auth.user?.uid,
         currentChatId: chatProvider.currentChatId,
+        isBusy: chatProvider.isLoading, // ← DISABLES switching/new chat while busy
         onSelectChat: (id) async {
           Navigator.of(context).pop();
           await context.read<ChatProvider>().selectChat(id);
@@ -355,36 +384,62 @@ class _ChatScreenState extends State<ChatScreen> {
                         child: MarkdownBody(
                           key: ValueKey(latestAiResponse?.text ?? 'initial'),
                           data: latestAiResponse?.text ?? "Responses will be displayed here...",
-                          selectable: true,               // allow copy/select
-                          softLineBreak: true,            // respect AI line breaks
+                          selectable: true,
+                          softLineBreak: true,
                           onTapLink: (text, href, title) {
-                            if (href != null) launchUrl(Uri.parse(href), mode: LaunchMode.externalApplication);
+                            if (href != null) {
+                              launchUrl(Uri.parse(href),
+                                  mode: LaunchMode.externalApplication);
+                            }
                           },
-                          styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
-                            p: const TextStyle(fontSize: 15.5, height: 1.45, color: _text),
-                            h1: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: _text),
-                            h2: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: _text),
-                            h3: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: _text),
-                            em: const TextStyle(fontStyle: FontStyle.italic, color: _text),
-                            strong: const TextStyle(fontWeight: FontWeight.w800, color: _text),
-                            code: const TextStyle(fontFamily: 'monospace', fontSize: 13, color: _text),
+                          styleSheet:
+                              MarkdownStyleSheet.fromTheme(Theme.of(context))
+                                  .copyWith(
+                            p: const TextStyle(
+                                fontSize: 15.5, height: 1.45, color: _text),
+                            h1: const TextStyle(
+                                fontSize: 22,
+                                fontWeight: FontWeight.w800,
+                                color: _text),
+                            h2: const TextStyle(
+                                fontSize: 19,
+                                fontWeight: FontWeight.w700,
+                                color: _text),
+                            h3: const TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w700,
+                                color: _text),
+                            em: const TextStyle(
+                                fontStyle: FontStyle.italic, color: _text),
+                            strong: const TextStyle(
+                                fontWeight: FontWeight.w800, color: _text),
+                            code: const TextStyle(
+                                fontFamily: 'monospace',
+                                fontSize: 13,
+                                color: _text),
                             codeblockPadding: const EdgeInsets.all(10),
                             codeblockDecoration: BoxDecoration(
-                              color: Color(0xFF151515),
+                              color: const Color(0xFF151515),
                               borderRadius: BorderRadius.circular(8),
                               border: Border.all(color: Colors.white24),
                             ),
                             blockquotePadding: const EdgeInsets.all(10),
                             blockquoteDecoration: const BoxDecoration(
                               color: Color(0xFF151515),
-                              border: Border(left: BorderSide(color: Colors.white54, width: 3)),
+                              border: Border(
+                                  left: BorderSide(
+                                      color: Colors.white54, width: 3)),
                             ),
                             horizontalRuleDecoration: const BoxDecoration(
-                              border: Border(top: BorderSide(color: Colors.white24, width: 1)),
+                              border: Border(
+                                  top: BorderSide(
+                                      color: Colors.white24, width: 1)),
                             ),
                             listBullet: const TextStyle(color: _text),
-                            tableBorder: TableBorder.all(color: Colors.white24),
-                            tableHead: const TextStyle(fontWeight: FontWeight.w700, color: _text),
+                            tableBorder:
+                                TableBorder.all(color: Colors.white24),
+                            tableHead: const TextStyle(
+                                fontWeight: FontWeight.w700, color: _text),
                             tableBody: const TextStyle(color: _text),
                             a: const TextStyle(
                               color: _accentBlue,

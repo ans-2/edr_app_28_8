@@ -375,47 +375,52 @@ class _UploadScreenState extends State<UploadScreen>
                           }
                         });
                       },
-                child: Container(
-                  width: 120,
-                  height: 145,
-                  decoration: BoxDecoration(
-                    color: Colors.transparent,
-                    borderRadius: BorderRadius.circular(12.0),
-                    border: Border.all(color: _border, width: 1.0),
-                  ),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        section.uploadedFileName != null
-                            ? Icons.check_circle
-                            : Icons.add_circle_outline,
-                        color: _text,
-                        size: 34,
-                      ),
-                      const SizedBox(height: 10),
-                      Text(
-                        section.uploadedFileName != null
-                            ? (section.uploadedFileName!.length > 12
-                                ? '${section.uploadedFileName!.substring(0, 9)}...'
-                                : section.uploadedFileName!)
-                            : 'Upload File',
-                        style: const TextStyle(color: _text, fontSize: 12),
-                        textAlign: TextAlign.center,
-                      ),
-                      if (section.uploadedFileName != null)
-                        IconButton(
-                          icon: const Icon(Icons.close, color: Colors.redAccent, size: 22),
-                          onPressed: () {
-                            setState(() {
-                              section.uploadedFileName = null;
-                              section.uploadedFileBytes = null;
-                              _getPdfViewerControllerForIndex(index)?.jumpToPage(1);
-                            });
-                          },
-                          tooltip: 'Clear uploaded file',
+                child: Opacity(
+                  opacity: chatProvider.isLoading ? 0.5 : 1.0, // ← dim while busy
+                  child: Container(
+                    width: 120,
+                    height: 145,
+                    decoration: BoxDecoration(
+                      color: Colors.transparent,
+                      borderRadius: BorderRadius.circular(12.0),
+                      border: Border.all(color: _border, width: 1.0),
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          section.uploadedFileName != null
+                              ? Icons.check_circle
+                              : Icons.add_circle_outline,
+                          color: _text,
+                          size: 34,
                         ),
-                    ],
+                        const SizedBox(height: 10),
+                        Text(
+                          section.uploadedFileName != null
+                              ? (section.uploadedFileName!.length > 12
+                                  ? '${section.uploadedFileName!.substring(0, 9)}...'
+                                  : section.uploadedFileName!)
+                              : 'Upload File',
+                          style: const TextStyle(color: _text, fontSize: 12),
+                          textAlign: TextAlign.center,
+                        ),
+                        if (section.uploadedFileName != null)
+                          IconButton(
+                            icon: const Icon(Icons.close, color: Colors.redAccent, size: 22),
+                            onPressed: chatProvider.isLoading
+                                ? null
+                                : () {
+                                    setState(() {
+                                      section.uploadedFileName = null;
+                                      section.uploadedFileBytes = null;
+                                      _getPdfViewerControllerForIndex(index)?.jumpToPage(1);
+                                    });
+                                  },
+                            tooltip: 'Clear uploaded file',
+                          ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -704,7 +709,7 @@ class _UploadScreenState extends State<UploadScreen>
     final double previewMaxHeight =
         isTablet ? _maxPreviewHeightTablet : _maxPreviewHeightMobile;
     
-    // The AppBar and Drawer are unchanged
+    // The AppBar and Drawer are updated to respect busy state
     return Scaffold(
       backgroundColor: _bg,
       resizeToAvoidBottomInset: true,
@@ -738,40 +743,49 @@ class _UploadScreenState extends State<UploadScreen>
             padding: const EdgeInsets.only(right: 8.0),
             child: Center(
               child: OutlinedButton.icon(
-                icon: const Icon(Icons.add, size: 18, color: _text),
-                label: const Text(
+                icon: chatProvider.isLoading
+                    ? const SizedBox(
+                        width: 16, height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.add, size: 18, color: _text),
+                label: Text(
                   'New Chat',
                   style: TextStyle(
-                    color: _text,
+                    color: chatProvider.isLoading ? Colors.white38 : _text,
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
                 style: OutlinedButton.styleFrom(
-                  side: const BorderSide(color: _border, width: 1),
+                  side: BorderSide(
+                    color: chatProvider.isLoading ? Colors.white24 : _border,
+                    width: 1,
+                  ),
                   shape: const StadiumBorder(),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                   backgroundColor: Colors.transparent,
                   foregroundColor: _text,
                 ),
-                onPressed: () async {
-                  FocusScope.of(context).unfocus();
-                  try {
-                      await UiLoading.wrap(() async {
-                      await context.read<ChatProvider>().newChat();
-                    });
-                    if (!mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('New chat created')),
-                    );
-                  } catch (e) {
-                    if (!mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('Could not create chat: $e')),
-                    );
-                  }
-                },
+                onPressed: chatProvider.isLoading
+                    ? null
+                    : () async {
+                        FocusScope.of(context).unfocus();
+                        try {
+                          await UiLoading.wrap(() async {
+                            await context.read<ChatProvider>().newChat();
+                          });
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('New chat created')),
+                          );
+                        } catch (e) {
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Could not create chat: $e')),
+                          );
+                        }
+                      },
               ),
             ),
           ),
@@ -780,6 +794,7 @@ class _UploadScreenState extends State<UploadScreen>
       drawer: ChatDrawer(
         uid: auth.user?.uid,
         currentChatId: chatProvider.currentChatId,
+        isBusy: chatProvider.isLoading, // ← disable inside drawer while busy
         onSelectChat: (id) async {
           Navigator.of(context).pop();
           await context.read<ChatProvider>().selectChat(id);
@@ -834,11 +849,12 @@ class _UploadScreenState extends State<UploadScreen>
                       },
                     ),
                   ),
-                  // const SizedBox(height: 8),
+                    // const SizedBox(height: 8),
                   // The "Add Doc" and "Send" buttons are unchanged
                   Row(
-                    children: [
-                      // if (_documentSections.length < 2)
+                    children: [   
+
+                                           // if (_documentSections.length < 2)
                       //   Container(
                       //     width: 120,
                       //     height: 38,
@@ -870,6 +886,7 @@ class _UploadScreenState extends State<UploadScreen>
                       //       ),
                       //     ),
                       //   ),
+
                       const Spacer(),
                       Container(
                         width: 120,
@@ -941,7 +958,6 @@ class _UploadScreenState extends State<UploadScreen>
                         ),
                         child: TabBar(
                           controller: _tabController,
-                          // ... rest of TabBar is unchanged
                           labelColor: _text,
                           unselectedLabelColor: _textMuted,
                           indicatorColor: _border,
@@ -964,7 +980,6 @@ class _UploadScreenState extends State<UploadScreen>
                           ),
                         ),
                       ),
-                    // Use Expanded here as well so the TabBarView fills the space given to it
                     Expanded(
                       child: Container(
                         margin: const EdgeInsets.fromLTRB(16.0, 0, 16.0, 16.0),
@@ -981,7 +996,6 @@ class _UploadScreenState extends State<UploadScreen>
                           ),
                         ),
                         child: TabBarView(
-                          // The PageController now drives the TabBarView
                           controller: _tabController,
                           children: _documentSections.map((section) {
                             final int index = _documentSections.indexOf(section);

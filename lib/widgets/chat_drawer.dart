@@ -12,12 +12,16 @@ class ChatDrawer extends StatelessWidget {
   final Future<void> Function(String chatId) onSelectChat;
   final Future<void> Function() onNewChat;
 
+  /// When true, all drawer actions are disabled & visually dimmed.
+  final bool isBusy;
+
   const ChatDrawer({
     super.key,
     required this.uid,
     required this.currentChatId,
     required this.onSelectChat,
     required this.onNewChat,
+    this.isBusy = false, // ← backward compatible default
   });
 
   @override
@@ -29,25 +33,54 @@ class ChatDrawer extends StatelessWidget {
     }
 
     final service = ChatService(uid!);
+    final Color _disabled = Colors.white38;
 
     return Drawer(
       backgroundColor: const Color(0xFF1F1F1F),
       child: SafeArea(
         child: Column(
           children: [
-            ListTile(
-              leading: const Icon(Icons.add_circle_outline, color: Colors.white),
-              title: const Text(
-                'New Chat',
-                style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+            // Optional slim banner while busy
+            if (isBusy)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: const BoxDecoration(color: Color(0x2FFFFFFF)),
+                child: const Text(
+                  'Please wait...',
+                  style: TextStyle(color: Colors.white70, fontSize: 12),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
-              onTap: () async {
-                await UiLoading.wrap(() async {
-                  await onNewChat();
-                });
-              },
+
+            Opacity(
+              opacity: isBusy ? 0.6 : 1.0,
+              child: ListTile(
+                leading: Icon(
+                  Icons.add_circle_outline,
+                  color: isBusy ? _disabled : Colors.white,
+                ),
+                title: Text(
+                  'New Chat',
+                  style: TextStyle(
+                    color: isBusy ? _disabled : Colors.white,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                onTap: isBusy
+                    ? null
+                    : () async {
+                        await UiLoading.wrap(() async {
+                          await onNewChat();
+                        });
+                      },
+              ),
             ),
+
             const Divider(color: Colors.white24, height: 1),
+
+            // The list of chats
             Expanded(
               child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
                 stream: service.chatsStream(),
@@ -77,68 +110,99 @@ class ChatDrawer extends StatelessWidget {
                     );
                   }
 
-                  return ListView.separated(
-                    itemCount: docs.length,
-                    separatorBuilder: (_, __) =>
-                        const Divider(color: Colors.white12, height: 1),
-                    itemBuilder: (context, i) {
-                      final doc = docs[i];
-                      final data = doc.data();
-                      final id = doc.id;
-                      final title = (data['title'] as String?)?.trim().isNotEmpty == true
-                          ? data['title'] as String
-                          : 'Untitled';
-                      final last = data['lastMessage'] as String? ?? '';
-                      final selected = id == currentChatId;
+                  // While busy, block interactions but keep visuals; also dim a bit.
+                  return IgnorePointer(
+                    ignoring: isBusy,
+                    child: Opacity(
+                      opacity: isBusy ? 0.85 : 1.0,
+                      child: ListView.separated(
+                        itemCount: docs.length,
+                        separatorBuilder: (_, __) =>
+                            const Divider(color: Colors.white12, height: 1),
+                        itemBuilder: (context, i) {
+                          final doc = docs[i];
+                          final data = doc.data();
+                          final id = doc.id;
+                          final title =
+                              (data['title'] as String?)?.trim().isNotEmpty == true
+                                  ? data['title'] as String
+                                  : 'Untitled';
+                          final last = data['lastMessage'] as String? ?? '';
+                          final selected = id == currentChatId;
 
-                      return ListTile(
-                        selected: selected,
-                        selectedTileColor: const Color(0xFF2A2A2A),
-                        title: Text(
-                          title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        subtitle: last.isEmpty
-                            ? null
-                            : Text(
-                                last,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(color: Colors.white60),
+                          return ListTile(
+                            selected: selected,
+                            selectedTileColor: const Color(0xFF2A2A2A),
+                            title: Text(
+                              title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: isBusy ? _disabled : Colors.white,
+                                fontWeight: FontWeight.w600,
                               ),
-                        onTap: () => onSelectChat(id),
+                            ),
+                            subtitle: last.isEmpty
+                                ? null
+                                : Text(
+                                    last,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: isBusy
+                                          ? _disabled
+                                          : Colors.white60,
+                                    ),
+                                  ),
+                            onTap: () => onSelectChat(id),
 
-                        // Quick actions: Edit + Delete
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            IconButton(
-                              tooltip: 'Rename',
-                              icon: const Icon(Icons.edit, color: Colors.white70, size: 20),
-                              onPressed: () async {
-                                await _showRenameDialog(context, id, title);
-                              },
+                            // Quick actions: Edit + Delete (disabled while busy)
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  tooltip: 'Rename',
+                                  icon: Icon(
+                                    Icons.edit,
+                                    color:
+                                        isBusy ? _disabled : Colors.white70,
+                                    size: 20,
+                                  ),
+                                  onPressed: isBusy
+                                      ? null
+                                      : () async {
+                                          await _showRenameDialog(
+                                              context, id, title);
+                                        },
+                                ),
+                                IconButton(
+                                  tooltip: 'Delete',
+                                  icon: Icon(
+                                    Icons.delete_outline,
+                                    color: isBusy
+                                        ? _disabled
+                                        : Colors.redAccent,
+                                    size: 20,
+                                  ),
+                                  onPressed: isBusy
+                                      ? null
+                                      : () async {
+                                          await _confirmDelete(
+                                              context, id, title);
+                                        },
+                                ),
+                              ],
                             ),
-                            IconButton(
-                              tooltip: 'Delete',
-                              icon: const Icon(Icons.delete_outline, color: Colors.redAccent, size: 20),
-                              onPressed: () async {
-                                await _confirmDelete(context, id, title);
-                              },
-                            ),
-                          ],
-                        ),
-                        onLongPress: () async {
-                          // Long press also opens rename for convenience
-                          await _showRenameDialog(context, id, title);
+                            onLongPress: isBusy
+                                ? null
+                                : () async {
+                                    await _showRenameDialog(
+                                        context, id, title);
+                                  },
+                          );
                         },
-                      );
-                    },
+                      ),
+                    ),
                   );
                 },
               ),
