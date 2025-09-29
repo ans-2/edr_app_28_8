@@ -2,7 +2,8 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../services/auth_service.dart'; // contains AuthService + SignInResult
-import '../services/purchase_service.dart'; // <-- RevenueCat wrapper
+import '../services/purchase_service.dart'; // RevenueCat wrapper
+import 'package:edr_app/ui/ui_loading.dart'; // ← use global loader
 
 class AuthProvider extends ChangeNotifier {
   // Use the singleton instance
@@ -10,11 +11,11 @@ class AuthProvider extends ChangeNotifier {
   final FirebaseAuth _auth = FirebaseAuth.instance;
 
   User? _user;
-  bool _isLoading = true;
+  bool _isLoading = true; // keep for initial boot/auth stream only
   String? _error;
 
   AuthProvider() {
-    // Listen to Firebase auth state changes instead of a non-existent authState
+    // Listen to Firebase auth state changes
     _auth.authStateChanges().listen((u) async {
       _user = u;
       _isLoading = false;
@@ -23,11 +24,9 @@ class AuthProvider extends ChangeNotifier {
       // Keep RevenueCat in sync with the signed-in Firebase user.
       try {
         if (u != null) {
-          // Ensure RC SDK is configured, then log in with Firebase UID
           await PurchaseService.instance.init();
           await PurchaseService.instance.logIn(u.uid);
         } else {
-          // Signed out
           await PurchaseService.instance.logOut();
         }
       } catch (_) {
@@ -47,62 +46,68 @@ class AuthProvider extends ChangeNotifier {
   String? get error => _error;
 
   Future<void> signInWithGoogle() async {
-    _isLoading = true;
     _error = null;
     notifyListeners();
 
-    final SignInResult res = await _service.signInWithGoogle();
+    await UiLoading.wrap(() async {
+      final SignInResult res = await _service.signInWithGoogle();
 
-    if (!res.success) {
-      _error = res.message ??
-          (res.cancelled ? 'Google sign-in cancelled.' : 'Google sign-in failed.');
-    } else if (res.user != null) {
-      try {
-        await PurchaseService.instance.init();
-        await PurchaseService.instance.logIn(res.user!.uid);
-      } catch (_) {}
-    }
+      if (!res.success) {
+        _error = res.message ??
+            (res.cancelled ? 'Google sign-in cancelled.' : 'Google sign-in failed.');
+        return;
+      }
 
-    _isLoading = false;
+      if (res.user != null) {
+        try {
+          await PurchaseService.instance.init();
+          await PurchaseService.instance.logIn(res.user!.uid);
+        } catch (_) {}
+      }
+    });
+
     notifyListeners();
   }
 
   Future<void> signInWithApple() async {
-    _isLoading = true;
     _error = null;
     notifyListeners();
 
-    final SignInResult res = await _service.signInWithApple();
+    await UiLoading.wrap(() async {
+      final SignInResult res = await _service.signInWithApple();
 
-    if (!res.success) {
-      _error = res.message ??
-          (res.cancelled ? 'Apple sign-in cancelled.' : 'Apple sign-in failed.');
-    } else if (res.user != null) {
-      try {
-        await PurchaseService.instance.init();
-        await PurchaseService.instance.logIn(res.user!.uid);
-      } catch (_) {}
-    }
+      if (!res.success) {
+        _error = res.message ??
+            (res.cancelled ? 'Apple sign-in cancelled.' : 'Apple sign-in failed.');
+        return;
+      }
 
-    _isLoading = false;
+      if (res.user != null) {
+        try {
+          await PurchaseService.instance.init();
+          await PurchaseService.instance.logIn(res.user!.uid);
+        } catch (_) {}
+      }
+    });
+
     notifyListeners();
   }
 
   Future<void> signOut() async {
-    _isLoading = true;
     _error = null;
     notifyListeners();
 
-    try {
-      await _service.signOut();
+    await UiLoading.wrap(() async {
       try {
-        await PurchaseService.instance.logOut();
-      } catch (_) {}
-    } catch (e) {
-      _error = e.toString();
-    }
+        await _service.signOut();
+        try {
+          await PurchaseService.instance.logOut();
+        } catch (_) {}
+      } catch (e) {
+        _error = e.toString();
+      }
+    });
 
-    _isLoading = false;
     notifyListeners();
   }
 }

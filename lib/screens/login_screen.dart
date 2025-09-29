@@ -1,12 +1,8 @@
 // lib/screens/login_screen.dart
-import 'dart:io';
-
 import 'package:flutter/material.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:google_sign_in/google_sign_in.dart';
-import 'package:sign_in_with_apple/sign_in_with_apple.dart';
-
-// NOTE: removed HomeScreen import. AuthGate will handle navigation.
+import 'package:provider/provider.dart';
+import 'package:edr_app/providers/auth_provider.dart';
+import 'package:edr_app/ui/ui_loading.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -16,241 +12,355 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  bool _busy = false;
-
-  // ---------- small helpers ----------
-  Future<void> _withBusy(Future<void> Function() fn) async {
-    if (!mounted) return;
-    setState(() => _busy = true);
-    try {
-      await fn();
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
   void _toast(String msg) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          content: Text(msg),
-        ),
+        SnackBar(behavior: SnackBarBehavior.floating, content: Text(msg)),
       );
   }
 
-  Future<void> _goHomeWithToast(User user) async {
-    _toast('Welcome, ${user.displayName ?? 'user'}');
-    // Do not navigate; AuthGate reacts to authStateChanges() and shows Home.
+  Future<void> _handleGoogle() async {
+    final auth = context.read<AuthProvider>();
+    await auth.signInWithGoogle();
+    if (auth.error != null) _toast(auth.error!);
   }
 
-  // ---------- GOOGLE ----------
-  Future<void> _signInWithGoogle() async {
-    await _withBusy(() async {
-      try {
-        final googleSignIn = GoogleSignIn();
-        final account = await googleSignIn.signIn();
-        if (account == null) {
-          _toast('Google sign-in canceled');
-          return;
-        }
-
-        final auth = await account.authentication;
-        final credential = GoogleAuthProvider.credential(
-          accessToken: auth.accessToken,
-          idToken: auth.idToken,
-        );
-
-        final result =
-            await FirebaseAuth.instance.signInWithCredential(credential);
-        await _goHomeWithToast(result.user!);
-      } on FirebaseAuthException catch (e) {
-        _toast('Google sign-in failed: ${e.message ?? e.code}');
-      } catch (e) {
-        final msg = e.toString();
-        if (msg.toLowerCase().contains('sign_in_canceled') ||
-            msg.toLowerCase().contains('canceled')) {
-          _toast('Google sign-in canceled');
-        } else {
-          _toast('Google sign-in error: $e');
-        }
-      }
-    });
+  Future<void> _handleApple() async {
+    final auth = context.read<AuthProvider>();
+    await auth.signInWithApple();
+    if (auth.error != null) _toast(auth.error!);
   }
 
-  // ---------- APPLE ----------
-  String _appleErrorToMessage(AuthorizationErrorCode code) {
-    switch (code) {
-      case AuthorizationErrorCode.canceled:
-      case AuthorizationErrorCode.notHandled:
-        return 'Apple sign-in canceled';
-      case AuthorizationErrorCode.invalidResponse:
-        return 'Invalid response from Apple. Please try again.';
-      case AuthorizationErrorCode.failed:
-        return 'Apple sign-in failed. Please try again.';
-      case AuthorizationErrorCode.unknown:
-      default:
-        return 'Apple sign-in canceled';
-    }
-  }
-
-  Future<void> _signInWithApple() async {
-    await _withBusy(() async {
-      try {
-        if (!Platform.isIOS) {
-          _toast('Apple sign-in is available on iOS only');
-          return;
-        }
-
-        final available = await SignInWithApple.isAvailable();
-        if (!available) {
-          _toast('Apple sign-in not available on this device');
-          return;
-        }
-
-        final apple = await SignInWithApple.getAppleIDCredential(
-          scopes: [
-            AppleIDAuthorizationScopes.email,
-            AppleIDAuthorizationScopes.fullName,
-          ],
-        );
-
-        final oauth = OAuthProvider('apple.com');
-        final credential = oauth.credential(
-          idToken: apple.identityToken,
-          accessToken: apple.authorizationCode,
-        );
-
-        final result =
-            await FirebaseAuth.instance.signInWithCredential(credential);
-        await _goHomeWithToast(result.user!);
-      } on SignInWithAppleAuthorizationException catch (e) {
-        _toast(_appleErrorToMessage(e.code));
-      } on FirebaseAuthException catch (e) {
-        _toast('Apple sign-in failed: ${e.message ?? e.code}');
-      } catch (e) {
-        final msg = e.toString().toLowerCase();
-        if (msg.contains('authorizationerror') ||
-            msg.contains('unknown') ||
-            msg.contains('canceled')) {
-          _toast('Apple sign-in canceled');
-        } else {
-          _toast('Apple sign-in error: $e');
-        }
-      }
-    });
-  }
-
-  // ---------- UI ----------
   @override
   Widget build(BuildContext context) {
-    const bg = Color(0xFF121212);
-    const card = Color(0xFF1F1F1F);
-    const blue = Color(0xFF3B82F6);
-    const white = Colors.white;
+    // App theme colors (aligned with the rest of your app)
+    const Color bg = Color(0xFF121212);
+    const Color card = Color(0xFF1F1F1F);
+    const Color border = Colors.white;
+    const Color text = Colors.white;
+    const Color textMuted = Colors.white70;
+    const Color blue = Color(0xFF3B82F6);
+
+    final size = MediaQuery.of(context).size;
 
     return Scaffold(
       backgroundColor: bg,
       body: Stack(
         children: [
-          Center(
+          // --- Ambient glows (pure Flutter, no assets) ---
+          IgnorePointer(
             child: Container(
-              margin: const EdgeInsets.symmetric(horizontal: 28),
-              padding: const EdgeInsets.fromLTRB(28, 28, 28, 24),
-              decoration: BoxDecoration(
-                color: card,
-                borderRadius: BorderRadius.circular(20),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.45),
-                    blurRadius: 24,
-                    offset: const Offset(0, 12),
-                  ),
-                ],
+              decoration: const BoxDecoration(
+                gradient: RadialGradient(
+                  radius: 1.1,
+                  center: Alignment(-0.8, -0.9),
+                  colors: [Color(0x33214BFF), Colors.transparent],
+                  stops: [0.0, 1.0],
+                ),
               ),
-              width: 560,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text(
-                    'Welcome',
-                    style: TextStyle(
-                      color: white,
-                      fontSize: 34,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.5,
-                    ),
-                  ),
-                  const SizedBox(height: 22),
-
-                  // Google
-                  SizedBox(
-                    width: double.infinity,
-                    height: 56,
-                    child: ElevatedButton.icon(
-                      onPressed: _busy ? null : _signInWithGoogle,
-                      icon:
-                          const Icon(Icons.g_mobiledata, color: white, size: 28),
-                      label: const Text(
-                        'Continue with Google',
-                        style:
-                            TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-                      ),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: blue,
-                        foregroundColor: white,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        elevation: 0,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-
-                  // Apple
-                  SizedBox(
-                    width: double.infinity,
-                    height: 56,
-                    child: ElevatedButton.icon(
-                      onPressed: _busy ? null : _signInWithApple,
-                      icon: const Icon(Icons.apple, color: white, size: 24),
-                      label: const Text(
-                        'Continue with Apple',
-                        style:
-                            TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-                      ),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.black,
-                        foregroundColor: white,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        elevation: 0,
-                      ),
-                    ),
-                  ),
-                ],
+            ),
+          ),
+          IgnorePointer(
+            child: Container(
+              decoration: const BoxDecoration(
+                gradient: RadialGradient(
+                  radius: 1.0,
+                  center: Alignment(0.9, 0.9),
+                  colors: [Color(0x3327EF9A), Colors.transparent],
+                  stops: [0.0, 1.0],
+                ),
               ),
             ),
           ),
 
-          // Busy overlay
-          if (_busy)
-            Container(
-              color: Colors.black.withOpacity(0.35),
-              child: const Center(
-                child: SizedBox(
-                  width: 36,
-                  height: 36,
-                  child: CircularProgressIndicator(strokeWidth: 3),
+          // --- Content ---
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 820),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: ValueListenableBuilder<int>(
+                  valueListenable: UiLoading.notifier,
+                  builder: (context, loadCount, _) {
+                    final busy = loadCount > 0;
+
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        // Header / Brand lockup
+  
+
+                        const SizedBox(height: 24),
+
+                        // Main card
+                        Container(
+                          width: double.infinity,
+                          padding: EdgeInsets.fromLTRB(
+                            22,
+                            size.width < 420 ? 18 : 24,
+                            22,
+                            22,
+                          ),
+                          decoration: BoxDecoration(
+                            color: card,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: border, width: 1),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withOpacity(0.45),
+                                blurRadius: 20,
+                                offset: const Offset(0, 10),
+                              ),
+                            ],
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              const Text(
+                                'Sign in to continue',
+                                style: TextStyle(
+                                  color: text,
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.4,
+                                ),
+                              ),
+                              const SizedBox(height: 20),
+
+
+                              // Google
+                              _SignInButton(
+                                onPressed: busy ? null : _handleGoogle,
+                                icon: const _CircleGlyph(
+                                  child: Text('G',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 16,
+                                        color: Colors.black,
+                                      )),
+                                ),
+                                label: 'Continue with Google',
+                                background: blue,
+                                foreground: Colors.white,
+                              ),
+                              const SizedBox(height: 12),
+
+                              // Apple
+                              _SignInButton(
+                                onPressed: busy ? null : _handleApple,
+                                icon: const _CircleGlyph(
+                                  color: Colors.white,
+                                  child: Icon(Icons.apple, color: Colors.black),
+                                ),
+                                label: 'Continue with Apple',
+                                background: Colors.black,
+                                foreground: Colors.white,
+                                borderColor: Colors.white.withOpacity(0.15),
+                              ),
+
+                              const SizedBox(height: 18),
+
+                              // Legal
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Flexible(
+                                    child: Text.rich(
+                                      TextSpan(
+                                        style: const TextStyle(
+                                          color: textMuted,
+                                          fontSize: 12,
+                                          height: 1.35,
+                                        ),
+                                        children: [
+                                          const TextSpan(text: 'By continuing you agree to our '),
+                                          _link('Terms', () => _toast('Open Terms')),
+                                          const TextSpan(text: ' and '),
+                                          _link('Privacy Policy', () => _toast('Open Privacy Policy')),
+                                          const TextSpan(text: '.'),
+                                        ],
+                                      ),
+                                      textAlign: TextAlign.center,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+
+                        const SizedBox(height: 18),
+
+                        // Footer/help
+                        Opacity(
+                          opacity: 0.85,
+                          child: TextButton.icon(
+                            onPressed: () => _toast('Contact support'),
+                            icon: const Icon(Icons.support_agent_rounded, size: 18, color: Colors.white70),
+                            label: const Text(
+                              'Need help? Contact support',
+                              style: TextStyle(color: Colors.white70, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
                 ),
               ),
             ),
+          ),
         ],
       ),
     );
   }
+
+  WidgetSpan _link(String text, VoidCallback onTap) {
+    return WidgetSpan(
+      alignment: PlaceholderAlignment.middle,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2),
+          child: Text(
+            text,
+            style: const TextStyle(
+              color: Colors.white,
+              decoration: TextDecoration.underline,
+              fontWeight: FontWeight.w700,
+              fontSize: 12,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+
+class _Chip extends StatelessWidget {
+  const _Chip({required this.icon, required this.label});
+  final IconData icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFF242424),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: Colors.white24, width: 1),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 16, color: Colors.white70),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: const TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.w700,
+              fontSize: 12.5,
+              letterSpacing: 0.2,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SignInButton extends StatelessWidget {
+  const _SignInButton({
+    required this.onPressed,
+    required this.icon,
+    required this.label,
+    this.background,
+    this.foreground,
+    this.borderColor,
+  });
+
+  final VoidCallback? onPressed;
+  final Widget icon;
+  final String label;
+  final Color? background;
+  final Color? foreground;
+  final Color? borderColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool disabled = onPressed == null;
+
+    return SizedBox(
+      height: 66,
+      child: ElevatedButton(
+        onPressed: onPressed,
+        style: ElevatedButton.styleFrom(
+          backgroundColor: background ?? const Color(0xFF2A2A2A),
+          foregroundColor: foreground ?? Colors.white,
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(
+              color: borderColor ?? Colors.transparent,
+              width: 1,
+            ),
+          ),
+          disabledBackgroundColor: (background ?? const Color(0xFF2A2A2A)).withOpacity(0.7),
+          disabledForegroundColor: (foreground ?? Colors.white).withOpacity(0.7),
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            icon,
+            const SizedBox(width: 10),
+            Flexible(
+              child: Text(
+                label,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.2,
+                ),
+              ),
+            ),
+            // keep layout stable (centered label) by mirroring icon width
+            const SizedBox(width: 24),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CircleGlyph extends StatelessWidget {
+  const _CircleGlyph({
+    super.key,
+    this.color = Colors.white,
+    required this.child,
+  });
+
+  final Color color;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 24,
+      height: 24,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: color,
+        shape: BoxShape.circle,
+        border: Border.all(color: Colors.white24, width: 1),
+      ),
+      child: child,
+    );
+    }
 }
