@@ -4,18 +4,18 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:edr_app/services/functions_service.dart';
 import 'package:cloud_functions/cloud_functions.dart'; // for FirebaseFunctionsException messages
-import 'package:cloud_firestore/cloud_firestore.dart'; // ← ADDED: to read current chat title
+import 'package:cloud_firestore/cloud_firestore.dart'; // ← read current chat title
 import 'package:edr_app/models/chat_message.dart';
 import 'package:edr_app/providers/chat_provider.dart';
 import 'package:edr_app/providers/auth_provider.dart';
 import 'package:edr_app/widgets/chat_drawer.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:edr_app/ui/ui_loading.dart'; // ← ADDED: global loader
+import 'package:edr_app/ui/ui_loading.dart'; // ← global loader
 
-/// The main chat interface screen with a cutting-edge design,
-/// including a display for the latest AI output and an integrated console-style chat display.
-/// Now uses a left drawer for chat list (stored in Firestore per account).
+/// The main chat interface screen with a cutting-edge design.
+/// Top: page-like viewer of assistant responses (swipe left/right).
+/// Bottom: console-style list of user inputs + live input line.
 class ChatScreen extends StatefulWidget {
   const ChatScreen({super.key});
 
@@ -28,8 +28,12 @@ class _ChatScreenState extends State<ChatScreen> {
       TextEditingController();
   final FocusNode _integratedMessageFocusNode = FocusNode();
 
-  final ScrollController _latestAiOutputScrollController = ScrollController();
   final ScrollController _conversationScrollController = ScrollController();
+
+  // Page-like responses
+  late final PageController _responsesPager;
+  int _currentRespIndex = 0;
+  int _lastAssistantCount = 0;
 
   // ==== Palette/typography aligned with Usage/Upload ====
   static const Color _bg = Colors.black; // app background
@@ -38,7 +42,6 @@ class _ChatScreenState extends State<ChatScreen> {
   static const Color _textMuted = Colors.white70;
   static const Color _border = Colors.white;
 
-  // Keep your accents
   static const Color _accentGreen = Color(0xFF00C853);
   static const Color _accentBlue = Color(0xFF2196F3);
   static const Color _errorRed = Color(0xFFD32F2F);
@@ -46,6 +49,7 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void initState() {
     super.initState();
+    _responsesPager = PageController();
     // Attach the signed-in user to ChatProvider after first frame
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final auth = context.read<AuthProvider>();
@@ -59,8 +63,8 @@ class _ChatScreenState extends State<ChatScreen> {
   void dispose() {
     _integratedMessageController.dispose();
     _integratedMessageFocusNode.dispose();
-    _latestAiOutputScrollController.dispose();
     _conversationScrollController.dispose();
+    _responsesPager.dispose();
     super.dispose();
   }
 
@@ -232,16 +236,28 @@ class _ChatScreenState extends State<ChatScreen> {
     final chatProvider = context.watch<ChatProvider>();
     final auth = context.watch<AuthProvider>();
 
-    // Auto-scroll when messages change
-    _scrollToBottom(_latestAiOutputScrollController);
+    // Auto-scroll when user messages change
     _scrollToBottom(_conversationScrollController);
 
-    // Latest AI response for the top pane
-    ChatMessage? latestAiResponse;
-    for (int i = chatProvider.messages.length - 1; i >= 0; i--) {
-      if (!chatProvider.messages[i].isUserMessage) {
-        latestAiResponse = chatProvider.messages[i];
-        break;
+    // Build assistant-only list for the top pager
+    final List<ChatMessage> assistantOnly = chatProvider.messages
+        .where((m) => !m.isUserMessage)
+        .toList(growable: false);
+
+    // If a new assistant message arrived, jump to the newest page
+    if (assistantOnly.length != _lastAssistantCount) {
+      _lastAssistantCount = assistantOnly.length;
+      if (assistantOnly.isNotEmpty) {
+        final lastIndex = assistantOnly.length - 1;
+        // Jump (no animation) the first frame; then set state index
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            _responsesPager.jumpToPage(lastIndex);
+            setState(() => _currentRespIndex = lastIndex);
+          }
+        });
+      } else {
+        _currentRespIndex = 0;
       }
     }
 
@@ -332,10 +348,19 @@ class _ChatScreenState extends State<ChatScreen> {
         onSelectChat: (id) async {
           Navigator.of(context).pop();
           await context.read<ChatProvider>().selectChat(id);
+          // reset pager index
+          setState(() {
+            _currentRespIndex = 0;
+            _lastAssistantCount = 0;
+          });
         },
         onNewChat: () async {
           Navigator.of(context).pop();
           await context.read<ChatProvider>().newChat();
+          setState(() {
+            _currentRespIndex = 0;
+            _lastAssistantCount = 0;
+          });
         },
       ),
 
@@ -350,7 +375,7 @@ class _ChatScreenState extends State<ChatScreen> {
         onPanDown: (_) => _dismissKeyboard(),
         child: Column(
           children: [
-            // Top: AI Output
+            // Top: Page-like AI Output
             Container(
               height: MediaQuery.of(context).size.height * 0.45,
               margin: const EdgeInsets.symmetric(horizontal: 0.0),
@@ -368,98 +393,172 @@ class _ChatScreenState extends State<ChatScreen> {
                   ),
                 ],
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              child: Stack(
                 children: [
-                  const Divider(color: _card, thickness: 0.0, height: 20),
-                  Expanded(
-                    child: SingleChildScrollView(
-                      controller: _latestAiOutputScrollController,
-                      keyboardDismissBehavior:
-                          ScrollViewKeyboardDismissBehavior.onDrag,
-                      child: AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 300),
-                        transitionBuilder: (child, anim) =>
-                            FadeTransition(opacity: anim, child: child),
-                        child: MarkdownBody(
-                          key: ValueKey(latestAiResponse?.text ?? 'initial'),
-                          data: latestAiResponse?.text ?? "Responses will be displayed here...",
-                          selectable: true,
-                          softLineBreak: true,
-                          onTapLink: (text, href, title) {
-                            if (href != null) {
-                              launchUrl(Uri.parse(href),
-                                  mode: LaunchMode.externalApplication);
-                            }
-                          },
-                          styleSheet:
-                              MarkdownStyleSheet.fromTheme(Theme.of(context))
-                                  .copyWith(
-                            p: const TextStyle(
-                                fontSize: 15.5, height: 1.45, color: _text),
-                            h1: const TextStyle(
-                                fontSize: 22,
-                                fontWeight: FontWeight.w800,
-                                color: _text),
-                            h2: const TextStyle(
-                                fontSize: 19,
-                                fontWeight: FontWeight.w700,
-                                color: _text),
-                            h3: const TextStyle(
-                                fontSize: 17,
-                                fontWeight: FontWeight.w700,
-                                color: _text),
-                            em: const TextStyle(
-                                fontStyle: FontStyle.italic, color: _text),
-                            strong: const TextStyle(
-                                fontWeight: FontWeight.w800, color: _text),
-                            code: const TextStyle(
-                                fontFamily: 'monospace',
-                                fontSize: 13,
-                                color: _text),
-                            codeblockPadding: const EdgeInsets.all(10),
-                            codeblockDecoration: BoxDecoration(
-                              color: const Color(0xFF151515),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: Colors.white24),
-                            ),
-                            blockquotePadding: const EdgeInsets.all(10),
-                            blockquoteDecoration: const BoxDecoration(
-                              color: Color(0xFF151515),
-                              border: Border(
-                                  left: BorderSide(
-                                      color: Colors.white54, width: 3)),
-                            ),
-                            horizontalRuleDecoration: const BoxDecoration(
-                              border: Border(
-                                  top: BorderSide(
-                                      color: Colors.white24, width: 1)),
-                            ),
-                            listBullet: const TextStyle(color: _text),
-                            tableBorder:
-                                TableBorder.all(color: Colors.white24),
-                            tableHead: const TextStyle(
-                                fontWeight: FontWeight.w700, color: _text),
-                            tableBody: const TextStyle(color: _text),
-                            a: const TextStyle(
-                              color: _accentBlue,
-                              decoration: TextDecoration.underline,
-                              decorationColor: _accentBlue,
-                            ),
+                  // Pages
+                  Positioned.fill(
+                    child: assistantOnly.isEmpty
+                        ? _placeholderMarkdown(context)
+                        : PageView.builder(
+                            controller: _responsesPager,
+                            physics: const PageScrollPhysics(),
+                            onPageChanged: (i) {
+                              setState(() => _currentRespIndex = i);
+                            },
+                            itemCount: assistantOnly.length,
+                            itemBuilder: (context, index) {
+                              final resp = assistantOnly[index].text;
+                              return SingleChildScrollView(
+                                keyboardDismissBehavior:
+                                    ScrollViewKeyboardDismissBehavior.onDrag,
+                                child: MarkdownBody(
+                                  data: resp,
+                                  selectable: true,
+                                  softLineBreak: true,
+                                  onTapLink: (text, href, title) {
+                                    if (href != null) {
+                                      launchUrl(Uri.parse(href),
+                                          mode: LaunchMode.externalApplication);
+                                    }
+                                  },
+                                  styleSheet:
+                                      MarkdownStyleSheet.fromTheme(Theme.of(context))
+                                          .copyWith(
+                                    p: const TextStyle(
+                                        fontSize: 15.5, height: 1.45, color: _text),
+                                    h1: const TextStyle(
+                                        fontSize: 22,
+                                        fontWeight: FontWeight.w800,
+                                        color: _text),
+                                    h2: const TextStyle(
+                                        fontSize: 19,
+                                        fontWeight: FontWeight.w700,
+                                        color: _text),
+                                    h3: const TextStyle(
+                                        fontSize: 17,
+                                        fontWeight: FontWeight.w700,
+                                        color: _text),
+                                    em: const TextStyle(
+                                        fontStyle: FontStyle.italic, color: _text),
+                                    strong: const TextStyle(
+                                        fontWeight: FontWeight.w800, color: _text),
+                                    code: const TextStyle(
+                                        fontFamily: 'monospace',
+                                        fontSize: 13,
+                                        color: _text),
+                                    codeblockPadding: const EdgeInsets.all(10),
+                                    codeblockDecoration: BoxDecoration(
+                                      color: const Color(0xFF151515),
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(color: Colors.white24),
+                                    ),
+                                    blockquotePadding: const EdgeInsets.all(10),
+                                    blockquoteDecoration: const BoxDecoration(
+                                      color: Color(0xFF151515),
+                                      border: Border(
+                                          left: BorderSide(
+                                              color: Colors.white54, width: 3)),
+                                    ),
+                                    horizontalRuleDecoration: const BoxDecoration(
+                                      border: Border(
+                                          top: BorderSide(
+                                              color: Colors.white24, width: 1)),
+                                    ),
+                                    listBullet: const TextStyle(color: _text),
+                                    tableBorder:
+                                        TableBorder.all(color: Colors.white24),
+                                    tableHead: const TextStyle(
+                                        fontWeight: FontWeight.w700, color: _text),
+                                    tableBody: const TextStyle(color: _text),
+                                    a: const TextStyle(
+                                      color: _accentBlue,
+                                      decoration: TextDecoration.underline,
+                                      decorationColor: _accentBlue,
+                                    ),
+                                  ),
+                                ),
+                              );
+                            },
                           ),
+                  ),
+
+                  // Left/Right arrows
+                  if (assistantOnly.length > 1) ...[
+                    Positioned(
+                      left: 0,
+                      top: 0,
+                      bottom: 0,
+                      child: Center(
+                        child: IconButton(
+                          tooltip: 'Previous response',
+                          icon: const Icon(Icons.chevron_left, size: 32, color: _text),
+                          onPressed: _currentRespIndex > 0
+                              ? () => _responsesPager.previousPage(
+                                    duration: const Duration(milliseconds: 250),
+                                    curve: Curves.easeOut,
+                                  )
+                              : null,
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      right: 0,
+                      top: 0,
+                      bottom: 0,
+                      child: Center(
+                        child: IconButton(
+                          tooltip: 'Next response',
+                          icon: const Icon(Icons.chevron_right, size: 32, color: _text),
+                          onPressed: _currentRespIndex < assistantOnly.length - 1
+                              ? () => _responsesPager.nextPage(
+                                    duration: const Duration(milliseconds: 250),
+                                    curve: Curves.easeOut,
+                                  )
+                              : null,
+                        ),
+                      ),
+                    ),
+                  ],
+
+                  // Page indicator
+                  Positioned(
+                    right: 8,
+                    bottom: 8,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.4),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        assistantOnly.isEmpty
+                            ? '0 / 0'
+                            : '${_currentRespIndex + 1} / ${assistantOnly.length}',
+                        style: const TextStyle(
+                          color: _text,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
                     ),
                   ),
+
+                  // Error (if any)
                   if (chatProvider.error != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 12.0),
-                      child: Text(
-                        'Error: ${chatProvider.error!}',
-                        style: const TextStyle(
-                          color: _errorRed,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w500,
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 36,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8.0),
+                        child: Text(
+                          'Error: ${chatProvider.error!}',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: _errorRed,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w500,
+                          ),
                         ),
                       ),
                     ),
@@ -579,6 +678,19 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
             const SizedBox(height: 16),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _placeholderMarkdown(BuildContext context) {
+    return SingleChildScrollView(
+      child: MarkdownBody(
+        data: "Responses will be displayed here...",
+        selectable: true,
+        softLineBreak: true,
+        styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
+          p: const TextStyle(fontSize: 15.5, height: 1.45, color: _text),
         ),
       ),
     );

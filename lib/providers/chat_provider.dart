@@ -9,15 +9,12 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 
 import 'package:edr_app/models/chat_message.dart';
-// REMOVED: import 'package:edr_app/services/openai_service.dart';
 import 'package:edr_app/services/chat_service.dart';
 import 'package:edr_app/services/functions_service.dart';
 
 /// Manages chat state, streams history from Firestore,
 /// and uses Cloud Functions for ALL writes (usage-enforced).
 class ChatProvider extends ChangeNotifier {
-  // REMOVED: final OpenAIService _openAIService = OpenAIService();
-
   // UI / local state
   final List<ChatMessage> _messages = [];
   bool _isLoading = false;
@@ -40,6 +37,10 @@ class ChatProvider extends ChangeNotifier {
 
   // ===== Getters =====
   List<ChatMessage> get messages => _messages;
+  // Assistant-only messages (helpful for page-like UI over responses)
+  List<ChatMessage> get assistantResponses =>
+      _messages.where((m) => !m.isUserMessage).toList(growable: false);
+
   bool get isLoading => _isLoading;
   String? get error => _error;
 
@@ -183,7 +184,7 @@ class ChatProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  // ===== Send message: server-enforced usage + model + persist assistant =====
+  // ===== Multi-turn send: quota-enforced write → callOpenAI with HISTORY → persist assistant =====
   Future<void> sendMessage(
     String text, {
     // legacy single-file path (still supported)
@@ -224,11 +225,10 @@ class ChatProvider extends ChangeNotifier {
     _isLoading = true;
     notifyListeners();
 
-    // ---- 1) Server-side quota & write user message (separate try/catch) ----
+    // ---- 1) Server-side quota & write user message ----
     try {
-      final effectiveFilesCount = (filesCount > 0)
-          ? filesCount
-          : filesPayload.length;
+      final effectiveFilesCount =
+          (filesCount > 0) ? filesCount : filesPayload.length;
 
       await FunctionsService().sendMessage(
         chatId: _currentChatId!,
@@ -255,16 +255,35 @@ class ChatProvider extends ChangeNotifier {
       return;
     }
 
-    // ---- 2) Get AI response & persist assistant message ----
+    // ---- 2) Build multi-turn dialog for the model (recent history + new user turn) ----
+    List<Map<String, dynamic>> _buildDialogueWithHistory(String newestUserText) {
+      // Take current streamed history, append the just-sent user message locally,
+      // then keep the last N turns (messages, not turns) to stay concise.
+      const int maxHistoryMessages = 14; // tweak as needed
+      final List<ChatMessage> history = List<ChatMessage>.from(_messages);
+      history.add(ChatMessage(text: newestUserText, isUserMessage: true));
+
+      // Keep only the tail
+      final start = history.length > maxHistoryMessages
+          ? history.length - maxHistoryMessages
+          : 0;
+      final recent = history.sublist(start);
+
+      // Map to Responses-style roles
+      return recent.map((m) {
+        final role = m.isUserMessage ? 'user' : 'assistant';
+        return {'role': role, 'content': m.text};
+      }).toList();
+    }
+
+    // ---- 3) Get AI response with multi-turn context, then persist assistant message ----
     try {
-      final List<Map<String, dynamic>> payloadMessages = [
-        {'role': 'user', 'content': text},
-      ];
+      final payloadMessages = _buildDialogueWithHistory(text);
 
       final aiText = await FunctionsService().callOpenAI(
         messages: payloadMessages,
         chatId: _currentChatId!,
-        files: filesPayload,
+        files: filesPayload, // server will also re-attach prior chat files
       );
 
       if (aiText.trim().isEmpty) {

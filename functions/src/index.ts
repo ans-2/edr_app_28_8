@@ -872,6 +872,27 @@ type CallOpenAIData = {
 };
 type CallOpenAIResult = { ok: true; text: string; model: string };
 
+// Minimal replica of callable error codes used by HttpsError
+type HttpsErrorCodeLite =
+  | "ok"
+  | "cancelled"
+  | "unknown"
+  | "invalid-argument"
+  | "deadline-exceeded"
+  | "not-found"
+  | "already-exists"
+  | "permission-denied"
+  | "resource-exhausted"
+  | "failed-precondition"
+  | "aborted"
+  | "out-of-range"
+  | "unimplemented"
+  | "internal"
+  | "unavailable"
+  | "data-loss"
+  | "unauthenticated";
+
+// functions/src/index.ts  — callOpenAI (full function)
 export const callOpenAI = onCall<CallOpenAIData>(
   { region: "us-central1", timeoutSeconds: 240, memory: "512MiB" },
   async (request: CallableRequest<CallOpenAIData>): Promise<CallOpenAIResult> => {
@@ -880,6 +901,7 @@ export const callOpenAI = onCall<CallOpenAIData>(
 
     const { key, model, systemPrompt } = getOpenAIConfig();
 
+    // This deployment is pinned to o4-mini (as per your current code)
     if ((model || "").toLowerCase() !== "o4-mini") {
       throw new HttpsError(
         "failed-precondition",
@@ -887,13 +909,13 @@ export const callOpenAI = onCall<CallOpenAIData>(
       );
     }
 
-    // ---- normalize incoming messages ----
+    // ---- normalize incoming messages (ignore "system" coming from client) ----
     const incoming: Array<{ role: Role; content: string }> = [];
     if (Array.isArray(request.data?.messages) && request.data!.messages!.length > 0) {
       for (const m of request.data!.messages!) {
         if (m && typeof m.role === "string" && typeof m.content === "string") {
           const role = (m.role as string).toLowerCase() as Role;
-          if (role === "system" || role === "user" || role === "assistant") {
+          if (role === "user" || role === "assistant") {
             incoming.push({ role, content: m.content });
           }
         }
@@ -903,19 +925,18 @@ export const callOpenAI = onCall<CallOpenAIData>(
     if (typeof userPrompt === "string" && userPrompt.trim().length > 0) {
       incoming.push({ role: "user", content: userPrompt.trim() });
     }
-    if (incoming.length === 0) {
+    if (incoming.length === 0 && !request.data?.chatId) {
       throw new HttpsError("invalid-argument", "Provide messages[] or userPrompt.");
     }
 
-    // ---- OPTIONAL: files (PDFs/images) from the client ----
+    // ---- OPTIONAL: files uploaded this turn (PDFs/images) ----
     const clientFiles = Array.isArray(request.data?.files) ? request.data!.files! : [];
     const chatId = (request.data?.chatId || "").toString().trim() || null;
-
     if (clientFiles.length > 0 && !chatId) {
       throw new HttpsError("invalid-argument", "chatId is required when uploading files.");
     }
 
-    // Pre-reserve file numbers if we have a chat and will upload files
+    // Reserve file numbers for this turn (so fileNo is stable)
     let reservedStart: number | null = null;
     if (chatId && clientFiles.length > 0) {
       reservedStart = await db.runTransaction(async (tx) => {
@@ -928,7 +949,7 @@ export const callOpenAI = onCall<CallOpenAIData>(
       });
     }
 
-    // Helper: upload a single file to Storage and OpenAI
+    // Helper: upload a single file to Storage and to OpenAI Files API
     async function persistAndUploadFile(
       f: UploadedClientFile,
       fileNo: number
@@ -937,7 +958,7 @@ export const callOpenAI = onCall<CallOpenAIData>(
       const contentType = contentTypeFromFilename(safeName);
       const bytes = Buffer.from(f.base64, "base64");
 
-      // 1) Save to Firebase Storage
+      // 1) Firebase Storage (for your records)
       const storagePath = `uploads/${uid}/chats/${chatId}/${fileNo}/${safeName}`;
       const bucket = admin.storage().bucket();
       await bucket.file(storagePath).save(bytes, {
@@ -949,7 +970,7 @@ export const callOpenAI = onCall<CallOpenAIData>(
         },
       });
 
-      // 2) Upload to OpenAI
+      // 2) OpenAI Files API
       const form = new FormData();
       form.append("purpose", "assistants");
       const blob = new Blob([bytes]);
@@ -962,7 +983,7 @@ export const callOpenAI = onCall<CallOpenAIData>(
       });
       if (!r.ok) {
         const t = await r.text().catch(() => "");
-        throw new HttpsError("internal", `OpenAI files upload failed (${r.status}): ${t.slice(0, 500)}`);
+        throw new HttpsError("internal", `OpenAI files upload failed (${r.status}): ${t.slice(0, 1000)}`);
       }
       const j = await r.json();
       const fid = (j?.id || "").toString();
@@ -971,17 +992,15 @@ export const callOpenAI = onCall<CallOpenAIData>(
       return { fileId: fid, bytesLength: bytes.length, storagePath, filename: safeName, contentType };
     }
 
-    // Upload all client files (Storage + OpenAI) and index in Firestore
-    let uploaded: Array<{ fileId: string; bytesLength: number; storagePath: string; filename: string; contentType: string }> = [];
+    // Upload new files (if any) and index them in Firestore
+    let uploadedNow: Array<{ fileId: string; bytesLength: number; storagePath: string; filename: string; contentType: string }> = [];
     if (clientFiles.length > 0 && chatId && reservedStart != null) {
       try {
-        // Do them sequentially to ensure predictable fileNo mapping
         for (let i = 0; i < clientFiles.length; i++) {
           const fileNo = reservedStart + i;
           const result = await persistAndUploadFile(clientFiles[i], fileNo);
-          uploaded.push(result);
+          uploadedNow.push(result);
 
-          // Write/merge Firestore doc for this fileNo immediately
           const fRef = db
             .collection("users").doc(uid)
             .collection("chats").doc(chatId)
@@ -1001,7 +1020,6 @@ export const callOpenAI = onCall<CallOpenAIData>(
           );
         }
 
-        // keep tiny meta record (compat)
         await db
           .collection("users").doc(uid)
           .collection("chats").doc(chatId)
@@ -1009,7 +1027,7 @@ export const callOpenAI = onCall<CallOpenAIData>(
           .set(
             {
               lastUploadedAt: admin.firestore.FieldValue.serverTimestamp(),
-              lastFileIds: uploaded.map((u) => u.fileId),
+              lastFileIds: uploadedNow.map((u) => u.fileId),
             },
             { merge: true }
           );
@@ -1019,30 +1037,76 @@ export const callOpenAI = onCall<CallOpenAIData>(
       }
     }
 
-    // ---- Build Responses API input exactly like your Playground setup ----
-    const input: any[] = [
-      {
-        role: "developer",
-        content: [{ type: "input_text", text: systemPrompt }],
-      },
-      ...incoming.map((m) => ({
-        role: m.role === "system" ? "user" : m.role,
-        content: [{ type: "input_text", text: m.content }],
-      })),
-    ];
+    // ---- Pull full chat context (history) if chatId present ----
+    let history: Array<{ role: Role; content: string }> = [];
+    if (chatId) {
+      const msgsSnap = await db
+        .collection("users").doc(uid)
+        .collection("chats").doc(chatId)
+        .collection("messages")
+        .orderBy("createdAt", "asc")
+        .limitToLast(30)
+        .get();
 
-    if (uploaded.length > 0) {
-      for (let i = input.length - 1; i >= 0; i--) {
-        if (input[i]?.role === "user") {
-          const arr = Array.isArray(input[i].content) ? input[i].content : (input[i].content = []);
-          for (const u of uploaded) {
-            arr.push({ type: "input_file", file_id: u.fileId });
-          }
-          break;
-        }
-      }
+      history = msgsSnap.docs.map((d) => {
+        const m = d.data() as any;
+        return {
+          role: (m.isUser ? "user" : "assistant") as Role,
+          content: (m.text || "").toString(),
+        };
+      });
     }
 
+    // ---- Collect ALL previously uploaded file_ids for this chat ----
+    let persistentFileIds: string[] = [];
+    if (chatId) {
+      const filesSnap = await db
+        .collection("users").doc(uid)
+        .collection("chats").doc(chatId)
+        .collection("files")
+        .get();
+
+      persistentFileIds = filesSnap.docs
+        .map((d) => {
+          const fid = d.get("openaiFileId") as string | undefined;
+          return fid ? String(fid) : "";
+        })
+        .filter((s) => !!s);
+    }
+
+    // Merge previously saved + newly uploaded (unique)
+    const allFileIds = Array.from(new Set<string>([...persistentFileIds, ...uploadedNow.map((u) => u.fileId)]));
+
+// ---- Build Responses API input ----
+const toContentPart = (role: Role, text: string) => {
+  // Assistant history must be output_text. User/developer are input_text.
+  return { type: role === "assistant" ? "output_text" : "input_text", text };
+};
+
+const turns = (history.length > 0 ? history : incoming);
+
+const base: any[] = [
+  { role: "developer", content: [{ type: "input_text", text: systemPrompt }] },
+  ...turns.map((m) => ({
+    role: m.role, // 'user' | 'assistant'
+    content: [toContentPart(m.role, m.content)],
+  })),
+];
+
+// Attach all files to the MOST RECENT user message in `base`
+if (allFileIds.length > 0) {
+  for (let i = base.length - 1; i >= 0; i--) {
+    if (base[i]?.role === "user") {
+      const arr = Array.isArray(base[i].content) ? base[i].content : (base[i].content = []);
+      for (const fid of allFileIds) {
+        arr.push({ type: "input_file", file_id: fid });
+      }
+      break;
+    }
+  }
+}
+
+    // Helper to extract plain text from Responses API result
     const extractResponsesText = (data: any): string => {
       if (typeof data?.output_text === "string" && data.output_text.trim()) {
         return data.output_text.trim();
@@ -1056,14 +1120,14 @@ export const callOpenAI = onCall<CallOpenAIData>(
     };
 
     try {
-      const payload = {
-        model, // "o4-mini"
-        input,
+      const payload: any = {
+        model,                 // "o4-mini"
+        input: base,
         reasoning: { effort: "high", summary: "auto" },
-        text: { format: { type: "text" } },
-        tools: [] as any[],
+        tools: [],
         store: true,
         include: ["reasoning.encrypted_content", "web_search_call.action.sources"],
+        // NOTE: intentionally NO "text: { format: ... }" block
       };
 
       const resp = await fetch("https://api.openai.com/v1/responses", {
@@ -1072,20 +1136,40 @@ export const callOpenAI = onCall<CallOpenAIData>(
         body: JSON.stringify(payload),
       });
 
-      const errBody = await (resp.ok ? Promise.resolve("") : resp.text().catch(() => ""));
+      const bodyText = await resp.text().catch(() => "");
       if (!resp.ok) {
-        if (resp.status === 404 || /model.*not.*found/i.test(errBody)) {
-          throw new HttpsError("failed-precondition", `Model "${model}" is not available to this API key.`);
-        }
-        throw new HttpsError("internal", `OpenAI ${resp.status} ${resp.statusText}: ${errBody.slice(0, 800)}`);
+        logger.error("[callOpenAI] OpenAI error", {
+          status: resp.status,
+          statusText: resp.statusText,
+          body: bodyText.slice(0, 1500),
+          uid,
+          chatId,
+        });
+
+        // Map HTTP status to Firebase-style error codes (avoid generic INTERNAL where possible)
+        type HttpsErrorCodeLite =
+          | "ok" | "cancelled" | "unknown" | "invalid-argument" | "deadline-exceeded"
+          | "not-found" | "already-exists" | "permission-denied" | "resource-exhausted"
+          | "failed-precondition" | "aborted" | "out-of-range" | "unimplemented"
+          | "internal" | "unavailable" | "data-loss" | "unauthenticated";
+
+        const message = bodyText || `${resp.status} ${resp.statusText}`;
+        let code: HttpsErrorCodeLite = "unknown";
+        if (resp.status === 401 || resp.status === 403) code = "permission-denied";
+        else if (resp.status === 404 || /model.*not.*found/i.test(message)) code = "failed-precondition";
+        else if (resp.status === 429) code = "resource-exhausted";
+        else if (resp.status >= 400 && resp.status < 500) code = "invalid-argument";
+
+        throw new HttpsError(code, `OpenAI ${resp.status}: ${message.slice(0, 1500)}`);
       }
 
-      const data = await resp.json();
+      const data = bodyText ? JSON.parse(bodyText) : {};
       const text = extractResponsesText(data);
       if (!text) throw new HttpsError("internal", "No content returned from OpenAI (responses).");
 
       return { ok: true, text, model };
     } catch (e: any) {
+      logger.error("[callOpenAI] Failed", { uid, chatId, error: e?.message || String(e) });
       if (e instanceof HttpsError) throw e;
       throw new HttpsError("internal", `OpenAI call failed: ${e?.message || String(e)}`);
     }

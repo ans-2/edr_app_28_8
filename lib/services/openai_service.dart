@@ -8,17 +8,21 @@ import 'package:edr_app/services/functions_service.dart';
 /// Service class to interact with OpenAI *via* your Firebase Cloud Function.
 /// - No API key in the client
 /// - Model and system prompt are server-side
-/// - Single-turn parity with Playground: we only send the latest user input.
-/// - NEW: supports chatId and optional local files (pdf/images) which are
-///        base64-encoded and sent to the callable; the server persists file_ids
-///        per chat so follow-up turns keep seeing the same files.
+/// - NOW: multi-turn context (last K turns) instead of single-shot
+/// - Supports chatId and optional local files (pdf/images) which are
+///   base64-encoded and sent to the callable; the server persists file_ids
+///   per chat so follow-up turns keep seeing the same files.
 class OpenAIService {
-  /// Sends a single-turn request to your callable `callOpenAI`.
+  /// How many recent turns to keep in context (user+assistant pairs).
+  /// K=6 → up to ~12 messages, oldest → newest.
+  static const int _kMaxTurns = 6;
+
+  /// Sends a request to your callable `callOpenAI`.
   ///
-  /// [messages]  : full local list; we extract only the latest user message.
+  /// [messages]  : full local message list; we extract the last K turns.
   /// [chatId]    : required so server can associate/remember file_ids.
   /// [localFiles]: optional list of attachments to upload *this turn*.
-  ///              Each item should be: {'fileName': String, 'fileBytes': Uint8List}
+  ///               Each item: {'fileName': String, 'fileBytes': Uint8List}
   Future<String> getChatCompletion({
     required List<ChatMessage> messages,
     required String chatId,
@@ -26,7 +30,7 @@ class OpenAIService {
   }) async {
     final List<Map<String, String>> payloadMessages = _buildMessages(messages);
 
-    // Prepare files payload for the callable (filename + base64)
+    // Prepare files payload for the callable (filename + base64) — only for *new* uploads this turn.
     final List<Map<String, String>> files = [];
     for (final f in localFiles) {
       final String? name = f['fileName'] as String?;
@@ -49,30 +53,49 @@ class OpenAIService {
     return text.trim();
   }
 
-  /// Build a single-turn messages array (Playground parity):
-  /// - Only the latest user message is sent.
-  /// - If no user message exists, use the very last message's content.
-  /// - If there are no messages, send an empty user message.
-  List<Map<String, String>> _buildMessages(List<ChatMessage> messages) {
-    final ChatMessage? selected = _selectLastUserOrLast(messages);
-    final content = _composeOne(selected);
-    return [
-      {'role': 'user', 'content': content},
-    ];
-  }
-
-  /// Find the most recent user message; if none, return the last message.
-  ChatMessage? _selectLastUserOrLast(List<ChatMessage> messages) {
-    if (messages.isEmpty) return null;
-    for (int i = messages.length - 1; i >= 0; i--) {
-      if (messages[i].isUserMessage) return messages[i];
+  /// Build a multi-turn messages array:
+  /// - Keep the last K *turns* (user+assistant pairs), preserving roles & order.
+  /// - If the thread starts/ends with one side only, we still include it.
+  /// - We attach lightweight textual hints (file path, relevant/slab pages) in-line.
+  List<Map<String, String>> _buildMessages(List<ChatMessage> all) {
+    if (all.isEmpty) {
+      // Fallback: empty user message to satisfy the callable input contract
+      return [
+        {'role': 'user', 'content': ''},
+      ];
     }
-    return messages.last;
+
+    // We only need role + content in chronological order.
+    final mapped = <Map<String, String>>[];
+    for (final m in all) {
+      final role = m.isUserMessage ? 'user' : 'assistant';
+      final content = _composeOne(m);
+      if (content.trim().isEmpty) continue;
+      mapped.add({'role': role, 'content': content});
+    }
+    if (mapped.isEmpty) {
+      return [
+        {'role': 'user', 'content': ''},
+      ];
+    }
+
+    // Trim to the last K *turns* (count user messages).
+    var selected = <Map<String, String>>[];
+    int turns = 0;
+
+    for (int i = mapped.length - 1; i >= 0 && turns < _kMaxTurns; i--) {
+      selected.add(mapped[i]);
+      if (mapped[i]['role'] == 'user') {
+        turns++;
+      }
+    }
+
+    selected = selected.reversed.toList(); // ok now that it's 'var'
+    return selected;
   }
 
-  /// Compose the single-turn content (text + lightweight hints).
-  String _composeOne(ChatMessage? msg) {
-    if (msg == null) return '';
+  /// Compose content for a single message (text + lightweight hints).
+  String _composeOne(ChatMessage msg) {
     final parts = <String>[];
     if (msg.text.isNotEmpty) parts.add(msg.text);
 
