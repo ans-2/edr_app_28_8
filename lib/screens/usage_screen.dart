@@ -175,7 +175,9 @@ class UsageScreen extends StatelessWidget {
 
   Future<void> _manualRefresh(BuildContext context) async {
     final messenger = ScaffoldMessenger.of(context);
+    await UiLoading.wrap(() async {
     await _refreshFromServer();
+    });
     messenger.showSnackBar(const SnackBar(content: Text('Refreshing…')));
   }
 

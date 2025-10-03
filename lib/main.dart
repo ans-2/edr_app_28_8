@@ -3,17 +3,20 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:firebase_core/firebase_core.dart';
-import 'package:flutter/services.dart'; // add this
+import 'package:flutter/services.dart';
+import 'package:flutter_native_splash/flutter_native_splash.dart'; // ← add this
 import 'package:edr_app/providers/chat_provider.dart';
 import 'package:edr_app/providers/auth_provider.dart';
 import 'package:edr_app/screens/auth_gate.dart';
-import 'package:edr_app/services/purchase_service.dart'; // ← RevenueCat wrapper
-import 'package:edr_app/ui/loading_overlay.dart'; // ← ADD: global loading overlay
+import 'package:edr_app/services/purchase_service.dart';
+import 'package:edr_app/ui/loading_overlay.dart';
 
-import 'firebase_options.dart'; // <-- use generated options
+import 'firebase_options.dart';
 
 Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
+  // Preserve the native splash until we decide to remove it (in AuthGate).
+  final widgetsBinding = WidgetsFlutterBinding.ensureInitialized();
+  FlutterNativeSplash.preserve(widgetsBinding: widgetsBinding);
 
   // Always show the system bars and allow content under a transparent status bar.
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -75,7 +78,7 @@ class MyApp extends StatelessWidget {
           useMaterial3: true,
         ),
 
-        // ← ADD: mount the global loading overlay above everything
+        // ← global loading overlay above everything (unchanged)
         builder: (context, child) => Stack(
           children: [
             child ?? const SizedBox.shrink(),
