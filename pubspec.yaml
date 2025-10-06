@@ -35,12 +35,26 @@ dev_dependencies:
   flutter_lints: ^3.0.0
   flutter_launcher_icons: ^0.13.1
 
+flutter_native_splash:
+  color: "#000000"
+  image: assets/splash/splash.png
+  # android_gravity: center  <-- Removed
+  # ios_content_mode: center <-- Handled by platform defaults, but we keep it focused for clarity
+  
+  # 👇 KEY CHANGE: DISABLE ANDROID GENERATION
+  android: false
+  ios: true
+
 # ✅ launcher icon config belongs at the TOP LEVEL (not under dev_dependencies)
 flutter_launcher_icons:
   ios: true
-  image_path: icon/C_icon.png
+  image_path: assets/splash/app_icon.png
   remove_alpha_ios: true
 
 # ✅ make sure this section exists
 flutter:
   uses-material-design: true
+
+  assets:
+    - assets/splash/app_icon.png
+    - assets/splash/splash.png

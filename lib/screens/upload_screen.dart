@@ -275,8 +275,11 @@ class _UploadScreenState extends State<UploadScreen>
     _syncControllers();
   }
 
-  // clear everything for this chat (and update draft)
-  void _clearAllForCurrentChat() {
+  // UPDATED: This method now clears local state, creates a new chat, and navigates.
+  Future<void> _clearAllForCurrentChat() async {
+    final chatProvider = context.read<ChatProvider>();
+    
+    // 1. Clear local UI state (draft)
     for (var s in _documentSections) {
       s.relevantDocController.clear();
       s.slabPgsController.clear();
@@ -294,9 +297,25 @@ class _UploadScreenState extends State<UploadScreen>
       _reinitializeTabController();
     }
     setState(() {});
+    
+    // 2. Clear draft cache for the current chat
     if (_activeChatId != null) {
       _drafts[_activeChatId!] =
           const _UploadDraft(sections: [ _SectionDraft() ], initialMessage: '');
+    }
+
+    // 3. Create a new chat and switch the provider context
+    await UiLoading.wrap(() async {
+      await chatProvider.newChat();
+    });
+
+    // 5. Show success message
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Upload screen cleared and a new chat has been started.'),
+        ),
+      );
     }
   }
 
@@ -640,9 +659,9 @@ class _UploadScreenState extends State<UploadScreen>
               label: Text(
                 'Clear',
                 style: TextStyle(
-                  color: chatProvider.isLoading ? Colors.white38 : _text,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
+                  color: chatProvider.isLoading ? Colors.white38 : _textMuted,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
               style: OutlinedButton.styleFrom(
@@ -691,7 +710,7 @@ class _UploadScreenState extends State<UploadScreen>
               // Document Input Sections (RESPONSIVE)
               Container(
                 margin: const EdgeInsets.symmetric(horizontal: 0.0, vertical: 0.0),
-                padding: const EdgeInsets.all(10.0),
+                padding: const EdgeInsets.all(5.0),
                 decoration: BoxDecoration(
                   color: _card,
                   borderRadius: BorderRadius.circular(1.0),
@@ -721,48 +740,55 @@ class _UploadScreenState extends State<UploadScreen>
                         },
                       ),
                     ),
-                    Row(
-                      children: [
-                        const Spacer(),
-                        Container(
-                          width: 120,
-                          height: 38,
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(8.0),
-                            boxShadow: const [
-                              BoxShadow(
-                                color: Color.fromRGBO(0, 0, 0, 0.35),
-                                blurRadius: 6,
-                                offset: Offset(0, 4),
-                              ),
-                            ],
-                          ),
-                          child: TextButton(
-                            onPressed: chatProvider.isLoading
-                                ? null
-                                : () => _sendDocumentContext(chatProvider),
-                            child: chatProvider.isLoading
-                                ? const SizedBox(
-                                    width: 20,
-                                    height: 20,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2.5,
-                                      color: Colors.black,
+                    // 👇 MODIFIED ROW/PADDING START: Adjusts Send button alignment
+                    Padding(
+                      // Uses negative right padding to pull the button slightly left, 
+                      // aligning it better with the main container margin.
+                      padding: const EdgeInsets.only(right: 10.0), 
+                      child: Row(
+                        children: [
+                          const Spacer(),
+                          Container(
+                            width: 120,
+                            height: 38,
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(8.0),
+                              boxShadow: const [
+                                BoxShadow(
+                                  color: Color.fromRGBO(0, 0, 0, 0.35),
+                                  blurRadius: 6,
+                                  offset: Offset(0, 4),
+                                ),
+                              ],
+                            ),
+                            child: TextButton(
+                              onPressed: chatProvider.isLoading
+                                  ? null
+                                  : () => _sendDocumentContext(chatProvider),
+                              child: chatProvider.isLoading
+                                  ? const SizedBox(
+                                      width: 20,
+                                      height: 20,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2.5,
+                                        color: Colors.black,
+                                      ),
+                                    )
+                                  : const Text(
+                                      'Send',
+                                      style: TextStyle(
+                                        color: Colors.black,
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w700,
+                                      ),
                                     ),
-                                  )
-                                : const Text(
-                                    'Send',
-                                    style: TextStyle(
-                                      color: Colors.black,
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
+                    // 👆 MODIFIED ROW/PADDING END
                     const SizedBox(height: 4),
                   ],
                 ),
