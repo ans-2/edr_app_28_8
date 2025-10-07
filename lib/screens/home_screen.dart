@@ -1,16 +1,15 @@
 // lib/screens/home_screen.dart
 
 import 'package:flutter/material.dart';
-import 'package:curved_navigation_bar/curved_navigation_bar.dart';
-
+// removed: curved_navigation_bar
 import 'package:edr_app/screens/upload_screen.dart';
 import 'package:edr_app/screens/chat_screen.dart';
 import 'package:edr_app/screens/usage_screen.dart';
 import 'package:edr_app/screens/profile_screen.dart';
 import 'package:edr_app/screens/calculator_screen.dart'; // ← NEW
 
-/// Main scaffold with a curved bottom navigation bar that matches the app's
-/// black/white look (dark bar, white bump, black selected icon, white others).
+/// Main scaffold with a professional, minimal bottom navigation bar.
+/// Uses PageView + BottomNavigationBar for smooth, native slide transitions.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -20,53 +19,103 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int _selectedIndex = 0;
+  late final PageController _pageController;
 
-  // Palette to match your screenshot
-  static const Color _screenBackdrop = Colors.black;           // page background
+  static const Color _screenBackdrop = Colors.black;
 
-  final GlobalKey<CurvedNavigationBarState> _bottomNavKey =
-      GlobalKey<CurvedNavigationBarState>();
+  @override
+  void initState() {
+    super.initState();
+    _pageController = PageController(initialPage: _selectedIndex);
+  }
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    // Build icons with dynamic colors so the selected one is highlighted.
-    List<Widget> _navItems(int selected) => <Widget>[
-          Icon(Icons.cloud_upload, size: 30, color: selected == 0 ? Colors.white : Colors.white70),
-          Icon(Icons.forum,        size: 30, color: selected == 1 ? Colors.white : Colors.white70),
-          Icon(Icons.calculate,    size: 30, color: selected == 2 ? Colors.white : Colors.white70), // ← NEW
-          Icon(Icons.bar_chart,    size: 30, color: selected == 3 ? Colors.white : Colors.white70),
-          Icon(Icons.person,       size: 30, color: selected == 4 ? Colors.white : Colors.white70),
-        ];
-
-    // Build pages here so we can pass a callback into UploadScreen
     final pages = <Widget>[
       UploadScreen(
         onSentNavigateToChat: () {
           setState(() => _selectedIndex = 1);
-          _bottomNavKey.currentState?.setPage(1); // keep nav UI in sync
+          _pageController.animateToPage(
+            1,
+            duration: const Duration(milliseconds: 300),
+            curve: Curves.easeOutCubic,
+          );
         },
       ),
       const ChatScreen(),
-      const CalculatorScreen(), // ← NEW (center)
+      const CalculatorScreen(),
       const UsageScreen(),
       const ProfileScreen(),
     ];
 
     return Scaffold(
-      extendBody: true,
       backgroundColor: _screenBackdrop,
-      body: IndexedStack(index: _selectedIndex, children: pages),
-      bottomNavigationBar: CurvedNavigationBar(
-        key: _bottomNavKey,
-        index: _selectedIndex,
-        height: 65.0,
-        items: _navItems(_selectedIndex),
-        color: Colors.white.withOpacity(0.1),
-        buttonBackgroundColor: Colors.white.withOpacity(0.00),
-        backgroundColor: _screenBackdrop,
-        animationCurve: Curves.easeInOut,
-        animationDuration: const Duration(milliseconds: 400),
-        onTap: (index) => setState(() => _selectedIndex = index),
+      // Swipe left/right between tabs:
+      body: PageView(
+        controller: _pageController,
+        physics: const PageScrollPhysics(),
+        allowImplicitScrolling: true,
+        onPageChanged: (index) => setState(() => _selectedIndex = index),
+        children: pages,
+      ),
+      bottomNavigationBar: Container(
+        decoration: const BoxDecoration(
+          color: _screenBackdrop,
+          border: Border(
+            top: BorderSide(
+              color: Color.fromRGBO(255, 255, 255, 0.12), // subtle divider
+              width: 1,
+            ),
+          ),
+        ),
+        child: SafeArea(
+          top: false,
+          child: BottomNavigationBar(
+            currentIndex: _selectedIndex,
+            onTap: (index) {
+              setState(() => _selectedIndex = index);
+              _pageController.animateToPage(
+                index,
+                duration: const Duration(milliseconds: 300),
+                curve: Curves.easeOutCubic,
+              );
+            },
+            backgroundColor: Colors.transparent,
+            type: BottomNavigationBarType.fixed,
+            selectedItemColor: Colors.white,
+            unselectedItemColor: Colors.white70,
+            showSelectedLabels: true,
+            showUnselectedLabels: false,
+            items: const [
+              BottomNavigationBarItem(
+                icon: Icon(Icons.cloud_upload),
+                label: 'Upload',
+              ),
+              BottomNavigationBarItem(
+                icon: Icon(Icons.forum),
+                label: 'Chat',
+              ),
+              BottomNavigationBarItem(
+                icon: Icon(Icons.calculate),
+                label: 'Calc',
+              ),
+              BottomNavigationBarItem(
+                icon: Icon(Icons.bar_chart),
+                label: 'Usage',
+              ),
+              BottomNavigationBarItem(
+                icon: Icon(Icons.person),
+                label: 'Profile',
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
