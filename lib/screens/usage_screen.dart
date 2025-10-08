@@ -411,7 +411,7 @@ class UsageScreen extends StatelessWidget {
                         fullWidth: true,
                       ),
 
-                      const SizedBox(height: 82),
+                      const SizedBox(height: 42),
                     ],
                   ),
                 );

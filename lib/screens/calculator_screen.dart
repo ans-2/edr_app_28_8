@@ -821,7 +821,7 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                 _qty('Number of Steps', _stSteps, decimals: false),
               ],
             ),
-            const SizedBox(height: 80),
+            const SizedBox(height: 40),
           ],
         ),
       ),

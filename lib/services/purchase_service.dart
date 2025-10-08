@@ -18,8 +18,8 @@ class PurchaseService {
   static const String _androidApiKey = 'REVENUECAT_ANDROID_SDK_KEY';
 
   /// Product identifiers
-  static const String _iosPlusProductId = 'Edr.plus.month'; // Plus - month
-  static const String _iosProProductId  = 'Edr.pro.week';   // Pro  - week
+  static const String _iosPlusProductId = 'Concreteplans.plus.month'; // Plus - month
+  static const String _iosProProductId  = 'Concreteplans.pro.week';   // Pro  - week
   static const String _androidPlusProductId = 'your.android.plus.product.id';
   static const String _androidProProductId  = 'your.android.pro.product.id';
 

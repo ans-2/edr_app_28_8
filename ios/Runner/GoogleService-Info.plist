@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
 	<key>CLIENT_ID</key>
-	<string>837909777970-4birsnsqeve6jppep7mtsvcg25n2s411.apps.googleusercontent.com</string>
+	<string>837909777970-gcma1vkkp1q8mpg7kpgaddi51qe468ld.apps.googleusercontent.com</string>
 	<key>REVERSED_CLIENT_ID</key>
-	<string>com.googleusercontent.apps.837909777970-4birsnsqeve6jppep7mtsvcg25n2s411</string>
+	<string>com.googleusercontent.apps.837909777970-gcma1vkkp1q8mpg7kpgaddi51qe468ld</string>
 	<key>ANDROID_CLIENT_ID</key>
 	<string>837909777970-2708t1bfhahcd69it9cgmr5amjau7k0q.apps.googleusercontent.com</string>
 	<key>API_KEY</key>
@@ -15,7 +15,7 @@
 	<key>PLIST_VERSION</key>
 	<string>1</string>
 	<key>BUNDLE_ID</key>
-	<string>com.llcname.edriosapp</string>
+	<string>com.concreteplans.concreteplansios</string>
 	<key>PROJECT_ID</key>
 	<string>edr-app-9290c</string>
 	<key>STORAGE_BUCKET</key>
@@ -31,6 +31,6 @@
 	<key>IS_SIGNIN_ENABLED</key>
 	<true></true>
 	<key>GOOGLE_APP_ID</key>
-	<string>1:837909777970:ios:1c0dbc49d8ef0cabdcf62b</string>
+	<string>1:837909777970:ios:d2b4ccd9f0480339dcf62b</string>
 </dict>
 </plist>
