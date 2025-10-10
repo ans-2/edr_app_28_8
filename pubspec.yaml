@@ -28,6 +28,8 @@ dependencies:
   cloud_firestore: ^6.0.0
   cloud_functions: ^6.0.0
   flutter_native_splash: ^2.4.6
+  # 👇 ADDED: For persistent "tutorial shown" flag
+  shared_preferences: ^2.2.3
 
 dev_dependencies:
   flutter_test:
@@ -38,10 +40,7 @@ dev_dependencies:
 flutter_native_splash:
   color: "#000000"
   image: assets/splash/splash.png
-  # android_gravity: center  <-- Removed
-  # ios_content_mode: center <-- Handled by platform defaults, but we keep it focused for clarity
-  
-  # 👇 KEY CHANGE: DISABLE ANDROID GENERATION
+  # 👇 KEY CHANGE: DISABLE ANDROID GENERATION (kept from original)
   android: false
   ios: true
 

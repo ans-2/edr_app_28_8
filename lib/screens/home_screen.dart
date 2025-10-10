@@ -8,6 +8,8 @@ import 'package:concrete_plans/screens/chat_screen.dart';
 import 'package:concrete_plans/screens/usage_screen.dart';
 import 'package:concrete_plans/screens/profile_screen.dart';
 import 'package:concrete_plans/screens/calculator_screen.dart';
+// 👇 ADDED: Import the tutorial screen and logic
+import 'package:concrete_plans/tutorial_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -21,11 +23,37 @@ class _HomeScreenState extends State<HomeScreen> {
 
   late final PageController _pageController;
   int _index = 0;
+  // 👇 ADDED: State to manage the tutorial check
+  bool _hasCheckedTutorial = false;
 
   @override
   void initState() {
     super.initState();
     _pageController = PageController(initialPage: _index);
+    // 👇 ADDED: Check and show tutorial on launch
+    _checkAndShowTutorial();
+  }
+
+  // 👇 ADDED: Tutorial checking logic
+  Future<void> _checkAndShowTutorial() async {
+    final bool shown = await TutorialService.hasTutorialBeenShown();
+
+    if (!shown && mounted) {
+      // Use push and wait for the result when the tutorial is done
+      await Navigator.of(context).push(
+        MaterialPageRoute<bool>(
+          builder: (context) => const AppTutorialScreen(),
+          fullscreenDialog: true, // Use a modal style for the tutorial
+        ),
+      );
+    }
+
+    // Set state once the check or the tutorial is complete
+    if (mounted) {
+      setState(() {
+        _hasCheckedTutorial = true;
+      });
+    }
   }
 
   @override
@@ -46,6 +74,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // 👇 ADDED: Show a simple loader while waiting for the tutorial check
+    if (!_hasCheckedTutorial) {
+      return const Scaffold(
+        backgroundColor: _screenBackdrop,
+        body: Center(child: CircularProgressIndicator(color: Colors.white)),
+      );
+    }
+
     final pages = <Widget>[
       UploadScreen(onSentNavigateToChat: () => _goTo(1)),
       const ChatScreen(),
