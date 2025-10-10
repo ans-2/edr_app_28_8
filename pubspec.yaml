@@ -1,8 +1,8 @@
-name: edr_app
+name: concrete_plans
 description: A cutting-edge software with file upload.
 publish_to: "none"
 
-version: 1.0.0+4
+version: 1.0.0+1
 
 environment:
   sdk: ">=3.0.0 <4.0.0"

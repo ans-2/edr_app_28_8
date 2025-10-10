@@ -2,9 +2,9 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart'; // ← for FirebaseFunctionsException
-import 'package:edr_app/services/chat_service.dart';
-import 'package:edr_app/services/functions_service.dart'; // ← for rename/delete callables
-import 'package:edr_app/ui/ui_loading.dart'; // ← global loader
+import 'package:concrete_plans/services/chat_service.dart';
+import 'package:concrete_plans/services/functions_service.dart'; // ← for rename/delete callables
+import 'package:concrete_plans/ui/ui_loading.dart'; // ← global loader
 
 class ChatDrawer extends StatelessWidget {
   final String? uid;
@@ -62,7 +62,7 @@ class ChatDrawer extends StatelessWidget {
                   color: isBusy ? _disabled : Colors.white,
                 ),
                 title: Text(
-                  'New Chat',
+                  'New Plans',
                   style: TextStyle(
                     color: isBusy ? _disabled : Colors.white,
                     fontWeight: FontWeight.w700,
@@ -104,7 +104,7 @@ class ChatDrawer extends StatelessWidget {
                     return const Center(
                       child: Padding(
                         padding: EdgeInsets.all(16),
-                        child: Text('No chats yet',
+                        child: Text('No plans yet',
                             style: TextStyle(color: Colors.white70)),
                       ),
                     );
@@ -223,7 +223,7 @@ class ChatDrawer extends StatelessWidget {
       builder: (ctx) {
         return AlertDialog(
           backgroundColor: const Color(0xFF1F1F1F),
-          title: const Text('Rename chat', style: TextStyle(color: Colors.white)),
+          title: const Text('Rename plan', style: TextStyle(color: Colors.white)),
           content: Form(
             key: formKey,
             child: TextFormField(
@@ -268,7 +268,7 @@ class ChatDrawer extends StatelessWidget {
           await UiLoading.wrap(() async {
             await FunctionsService().renameChat(chatId: chatId, title: newTitle);
           });
-          _toast(context, 'Chat renamed');
+          _toast(context, 'Plan renamed');
         } on FirebaseFunctionsException catch (e) {
           _toast(context, 'Rename failed: ${e.message ?? e.code}');
         } catch (e) {
@@ -285,7 +285,7 @@ class ChatDrawer extends StatelessWidget {
       builder: (ctx) {
         return AlertDialog(
           backgroundColor: const Color(0xFF1F1F1F),
-          title: const Text('Delete chat', style: TextStyle(color: Colors.white)),
+          title: const Text('Delete plan', style: TextStyle(color: Colors.white)),
           content: Text(
             'Delete "$title"? This action cannot be undone.',
             style: const TextStyle(color: Colors.white70),
@@ -316,7 +316,7 @@ class ChatDrawer extends StatelessWidget {
           }
         });
 
-        _toast(context, 'Chat deleted');
+        _toast(context, 'Plan deleted');
       } on FirebaseFunctionsException catch (e) {
         _toast(context, 'Delete failed: ${e.message ?? e.code}');
       } catch (e) {
@@ -332,7 +332,7 @@ class ChatDrawer extends StatelessWidget {
       final qs = await FirebaseFirestore.instance
           .collection('users')
           .doc(uid)
-          .collection('chats')
+          .collection('plans')
           .orderBy('updatedAt', descending: true)
           .limit(1)
           .get();
@@ -345,7 +345,7 @@ class ChatDrawer extends StatelessWidget {
       }
     } catch (e) {
       // Non-fatal: just log to a snackbar to help debug if needed.
-      _toast(context, 'Could not select next chat: $e');
+      _toast(context, 'Could not select next plan: $e');
     }
   }
 

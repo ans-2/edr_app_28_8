@@ -401,7 +401,6 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
           const TextSpan(
               text: 'Volume (incl. waste): ',
               style: TextStyle(color: _text, fontSize: 16)),
-          _green('${_fix(ft3, 2)} cubic feet'),
         ])),
         const SizedBox(height: 2),
         _line(_green('${_fix(yd3, 2)} cubic yards')),

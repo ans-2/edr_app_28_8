@@ -6,8 +6,8 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:purchases_flutter/purchases_flutter.dart';
 
-import 'package:edr_app/services/purchase_service.dart';
-import 'package:edr_app/ui/ui_loading.dart'; // ← ADDED: global loading helper
+import 'package:concrete_plans/services/purchase_service.dart';
+import 'package:concrete_plans/ui/ui_loading.dart'; // ← ADDED: global loading helper
 
 class UsageScreen extends StatelessWidget {
   const UsageScreen({super.key});
@@ -134,7 +134,7 @@ class UsageScreen extends StatelessWidget {
                   const SizedBox(height: 12),
                   _offerTile(
                     title: 'Pro • €9.99 / week',
-                    subtitle: '50–60 msgs • 12 uploads • weekly reset',
+                    subtitle: '30 msgs • 10 uploads • weekly reset',
                     onTap: () async {
                       await _buyPlan(
                         context,
@@ -146,7 +146,7 @@ class UsageScreen extends StatelessWidget {
                   const SizedBox(height: 8),
                   _offerTile(
                     title: 'Plus • €29.99 / month',
-                    subtitle: '150 msgs • 30 uploads • monthly reset',
+                    subtitle: '100 msgs • 30 uploads • monthly reset',
                     onTap: () async {
                       await _buyPlan(
                         context,
@@ -237,8 +237,8 @@ class UsageScreen extends StatelessWidget {
                 final int filesUsed = _asInt(usage['uploads']);
 
                 // Per-channel limits come from server snapshot (set at cycle start)
-                final int msgLimit = _asInt(limitSnapshot['messages'], 20); // -1 => Unlimited
-                final int fileLimit = _asInt(limitSnapshot['files'], 3);
+                final int msgLimit = _asInt(limitSnapshot['messages'], 10); // -1 => Unlimited
+                final int fileLimit = _asInt(limitSnapshot['files'], 2);
 
                 return SingleChildScrollView(
                   padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 16.0),
@@ -366,8 +366,8 @@ class UsageScreen extends StatelessWidget {
                                   planName: 'Pro',
                                   price: '€9.99/week',
                                   features: const [
-                                    '60 messages / week',
-                                    '12 uploads / week',
+                                    '30 messages / week',
+                                    '10 uploads / week',
                                     'Advanced AI features',
                                     'Priority support',
                                   ],
@@ -394,7 +394,7 @@ class UsageScreen extends StatelessWidget {
                         planName: 'Plus',
                         price: '€29.99/month',
                         features: const [
-                          '150 messages / month',
+                          '100 messages / month',
                           '30 uploads / month',
                           'Extra AI capabilities',
                           'Priority support',

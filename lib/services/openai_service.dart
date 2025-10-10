@@ -2,8 +2,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:edr_app/models/chat_message.dart';
-import 'package:edr_app/services/functions_service.dart';
+import 'package:concrete_plans/models/chat_message.dart';
+import 'package:concrete_plans/services/functions_service.dart';
 
 /// Service class to interact with OpenAI *via* your Firebase Cloud Function.
 /// - No API key in the client

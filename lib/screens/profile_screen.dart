@@ -7,8 +7,8 @@ import 'package:purchases_flutter/purchases_flutter.dart';
 import 'package:flutter/services.dart'; // ← NEW: for PlatformException
 import 'dart:io' show Platform;
 import 'package:url_launcher/url_launcher.dart';
-import 'package:edr_app/providers/auth_provider.dart' as app_auth; // avoid clash with firebase's AuthProvider
-import 'package:edr_app/ui/ui_loading.dart'; // ← ADDED: global loading helper
+import 'package:concrete_plans/providers/auth_provider.dart' as app_auth; // avoid clash with firebase's AuthProvider
+import 'package:concrete_plans/ui/ui_loading.dart'; // ← ADDED: global loading helper
 
 /* ---------- Shared style (aligned with Usage/Upload/Chat) ---------- */
 const Color kBg = Colors.black;                 // same as Upload/Chat _bg

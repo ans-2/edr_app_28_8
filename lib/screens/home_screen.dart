@@ -3,11 +3,11 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
 
-import 'package:edr_app/screens/upload_screen.dart';
-import 'package:edr_app/screens/chat_screen.dart';
-import 'package:edr_app/screens/usage_screen.dart';
-import 'package:edr_app/screens/profile_screen.dart';
-import 'package:edr_app/screens/calculator_screen.dart';
+import 'package:concrete_plans/screens/upload_screen.dart';
+import 'package:concrete_plans/screens/chat_screen.dart';
+import 'package:concrete_plans/screens/usage_screen.dart';
+import 'package:concrete_plans/screens/profile_screen.dart';
+import 'package:concrete_plans/screens/calculator_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -54,16 +54,22 @@ class _HomeScreenState extends State<HomeScreen> {
       const ProfileScreen(),
     ];
 
-    final bottomInset = MediaQuery.of(context).padding.bottom;
+    // ↓ use viewInsets to detect the keyboard
+    final mq = MediaQuery.of(context);
+    final bottomInset = mq.padding.bottom;
+    final bool keyboardOpen = mq.viewInsets.bottom > 0;
 
     return Scaffold(
       backgroundColor: _screenBackdrop,
+      resizeToAvoidBottomInset: false, // keep outer layout stable
       body: Stack(
         children: [
-          // Reserve space at the bottom so content (e.g., PDF) isn't covered.
+          // Reserve space for the floating bar ONLY when keyboard is closed.
           Padding(
             padding: EdgeInsets.only(
-              bottom: _FloatingIconBar.reservedSpace(bottomInset) - 25,
+              bottom: keyboardOpen
+                  ? 0
+                  : _FloatingIconBar.reservedSpace(bottomInset) - 25,
             ),
             child: PageView(
               controller: _pageController,
@@ -79,16 +85,20 @@ class _HomeScreenState extends State<HomeScreen> {
             left: 10,
             right: 10,
             bottom: _FloatingIconBar.bottomOffset(bottomInset) + 15,
-            child: _FloatingIconBar(
-              index: _index,
-              onTap: _goTo,
-              icons: const [
-                Icons.cloud_upload_rounded,
-                Icons.forum_rounded,
-                Icons.calculate_rounded,
-                Icons.bar_chart_rounded,
-                Icons.person_rounded,
-              ],
+            child: MediaQuery.removeViewInsets(
+              removeBottom: true, // bar ignores keyboard insets
+              context: context,
+              child: _FloatingIconBar(
+                index: _index,
+                onTap: _goTo,
+                icons: const [
+                  Icons.cloud_upload_rounded,
+                  Icons.forum_rounded,
+                  Icons.calculate_rounded,
+                  Icons.bar_chart_rounded,
+                  Icons.person_rounded,
+                ],
+              ),
             ),
           ),
         ],
@@ -147,7 +157,7 @@ class _FloatingIconBar extends StatelessWidget {
               BoxShadow(
                 color: Color.fromRGBO(0, 0, 0, 0.45),
                 blurRadius: 16,
-                offset: Offset(0, 8),
+                offset: const Offset(0, 8),
               ),
             ],
           ),
@@ -252,5 +262,3 @@ class _FloatingIconBar extends StatelessWidget {
     );
   }
 }
-
-

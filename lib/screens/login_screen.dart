@@ -1,8 +1,8 @@
 // lib/screens/login_screen.dart
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:edr_app/providers/auth_provider.dart';
-import 'package:edr_app/ui/ui_loading.dart';
+import 'package:concrete_plans/providers/auth_provider.dart';
+import 'package:concrete_plans/ui/ui_loading.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});

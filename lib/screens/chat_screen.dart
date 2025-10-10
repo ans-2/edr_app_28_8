@@ -2,16 +2,16 @@
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:edr_app/services/functions_service.dart';
+import 'package:concrete_plans/services/functions_service.dart';
 import 'package:cloud_functions/cloud_functions.dart'; // for FirebaseFunctionsException messages
 import 'package:cloud_firestore/cloud_firestore.dart'; // ← read current chat title
-import 'package:edr_app/models/chat_message.dart';
-import 'package:edr_app/providers/chat_provider.dart';
-import 'package:edr_app/providers/auth_provider.dart';
-import 'package:edr_app/widgets/chat_drawer.dart';
+import 'package:concrete_plans/models/chat_message.dart';
+import 'package:concrete_plans/providers/chat_provider.dart';
+import 'package:concrete_plans/providers/auth_provider.dart';
+import 'package:concrete_plans/widgets/chat_drawer.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:edr_app/ui/ui_loading.dart'; // ← global loader
+import 'package:concrete_plans/ui/ui_loading.dart'; // ← global loader
 import 'package:flutter/services.dart'; // ← for SmartDashesType/SmartQuotesType
 
 /// The main chat interface screen with a cutting-edge design.
@@ -113,7 +113,7 @@ class _ChatScreenState extends State<ChatScreen> {
       builder: (ctx) => AlertDialog(
         backgroundColor: _card,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        title: const Text('Rename chat', style: TextStyle(color: Colors.white)),
+        title: const Text('Rename plan', style: TextStyle(color: Colors.white)),
         content: Form(
           key: formKey,
           child: TextFormField(
@@ -161,7 +161,7 @@ class _ChatScreenState extends State<ChatScreen> {
       });
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Chat renamed')),
+        const SnackBar(content: Text('Plan renamed')),
       );
     } on FirebaseFunctionsException catch (e) {
       if (!mounted) return;
@@ -185,9 +185,9 @@ class _ChatScreenState extends State<ChatScreen> {
       builder: (_) => AlertDialog(
         backgroundColor: _card,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        title: const Text('Delete this chat?', style: TextStyle(color: Colors.white)),
+        title: const Text('Delete this plan?', style: TextStyle(color: Colors.white)),
         content: const Text(
-          'This will delete the chat and all its messages. This action cannot be undone.',
+          'This will delete the plan and all its messages. This action cannot be undone.',
           style: TextStyle(color: Colors.white70),
         ),
         actions: [
@@ -211,13 +211,13 @@ class _ChatScreenState extends State<ChatScreen> {
         await FunctionsService().deleteChat(chatId: id);
 
         // create a fresh chat and open it
-        final newId = await FunctionsService().createChat(title: 'New chat');
+        final newId = await FunctionsService().createChat(title: 'New plan');
         await context.read<ChatProvider>().selectChat(newId);
       });
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Chat deleted. New chat started.')),
+        const SnackBar(content: Text('Plan deleted. New plan started.')),
       );
     } on FirebaseFunctionsException catch (e) {
       if (!mounted) return;
@@ -324,7 +324,7 @@ class _ChatScreenState extends State<ChatScreen> {
         actions: [
           // Rename chat (disabled while busy or no chat)
           IconButton(
-            tooltip: 'Rename chat',
+            tooltip: 'Rename plan',
             icon: const Icon(Icons.edit, color: _text),
             onPressed: (chatProvider.currentChatId == null || chatProvider.isLoading)
                 ? null
@@ -333,7 +333,7 @@ class _ChatScreenState extends State<ChatScreen> {
           // Delete chat (already guarded by busy/null)
           IconButton(
             icon: const Icon(Icons.delete_forever_rounded, color: _textMuted),
-            tooltip: 'Delete chat',
+            tooltip: 'Delete plan',
             onPressed: chatProvider.isLoading || chatProvider.currentChatId == null
                 ? null
                 : _confirmAndDeleteChat,
@@ -458,8 +458,8 @@ class _ChatScreenState extends State<ChatScreen> {
                                       blockquoteDecoration: const BoxDecoration(
                                         color: Color(0xFF151515),
                                         border: Border(
-                                            left: BorderSide(
-                                                color: Colors.white54, width: 3)),
+                                            left:
+                                                BorderSide(color: Colors.white54, width: 3)),
                                       ),
                                       horizontalRuleDecoration: const BoxDecoration(
                                         border: Border(
@@ -629,8 +629,8 @@ class _ChatScreenState extends State<ChatScreen> {
                               child: TextField(
                                 controller: _integratedMessageController,
                                 focusNode: _integratedMessageFocusNode,
-                                maxLines: 1,
                                 minLines: 1,
+                                maxLines: 2, // ⬅ max 3 lines
                                 style: const TextStyle(
                                   color: _text,
                                   fontSize: 16,
@@ -654,8 +654,8 @@ class _ChatScreenState extends State<ChatScreen> {
                                 enableSuggestions: false,
                                 smartDashesType: SmartDashesType.disabled,
                                 smartQuotesType: SmartQuotesType.disabled,
-                                keyboardType: TextInputType.text,
-                                textInputAction: TextInputAction.send,
+                                keyboardType: TextInputType.multiline, // ⬅ wrap nicely
+                                textInputAction: TextInputAction.send, // keep Enter => send
                                 onTapOutside: (_) => _dismissKeyboard(),
                                 onSubmitted: (text) =>
                                     _sendChatMessage(chatProvider),

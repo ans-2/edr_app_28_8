@@ -1,10 +1,10 @@
 // lib/screens/upload_screen.dart
-import 'package:edr_app/ui/ui_loading.dart'; // ← global loading overlay (if you use it elsewhere)
+import 'package:concrete_plans/ui/ui_loading.dart'; // ← global loading overlay (if you use it elsewhere)
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:edr_app/providers/chat_provider.dart';
-import 'package:edr_app/providers/auth_provider.dart';
-import 'package:edr_app/widgets/chat_drawer.dart';
+import 'package:concrete_plans/providers/chat_provider.dart';
+import 'package:concrete_plans/providers/auth_provider.dart';
+import 'package:concrete_plans/widgets/chat_drawer.dart';
 import 'dart:typed_data'; // Required for Uint8List
 import 'dart:convert'; // Required for base64Encode
 import 'package:syncfusion_flutter_pdfviewer/pdfviewer.dart'; // Import PDF viewer
@@ -313,7 +313,7 @@ class _UploadScreenState extends State<UploadScreen>
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Upload screen cleared and a new chat has been started.'),
+          content: Text('Upload screen cleared and a new plan has been started.'),
         ),
       );
     }
@@ -624,7 +624,9 @@ class _UploadScreenState extends State<UploadScreen>
 
     return Scaffold(
       backgroundColor: _bg,
-      resizeToAvoidBottomInset: true,
+      // 🐛 FIX: Set to false to prevent the screen from resizing when the keyboard opens,
+      // forcing the keyboard to act as a full overlay.
+      resizeToAvoidBottomInset: false, // <--- MODIFIED HERE
       appBar: AppBar(
         backgroundColor: _bg,
         elevation: 0,
@@ -637,7 +639,7 @@ class _UploadScreenState extends State<UploadScreen>
                 Scaffold.of(ctx).openDrawer();
               });
             },
-            tooltip: 'Chats',
+            tooltip: 'Plans',
           ),
         ),
         title: const Text(
