@@ -44,11 +44,11 @@ class OpenAIService {
     }
 
     // Single entry point to the callable so usage/limits and file_ids are handled server-side.
-    final text = await FunctionsService().callOpenAI(
-      messages: payloadMessages,
-      chatId: chatId,
-      files: files,
-    );
+  final text = await FunctionsService().callOpenAI(
+    messages: payloadMessages.map((m) => Map<String, dynamic>.from(m)).toList(),
+    chatId: chatId,
+    files: files,
+  );
 
     return text.trim();
   }

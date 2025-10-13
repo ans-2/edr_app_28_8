@@ -48,7 +48,7 @@ class _ChatScreenState extends State<ChatScreen> {
   static const Color _errorRed = Color(0xFFD32F2F);
 
   // Reserve a little bottom space so the overlay never covers text
-  static const double _overlayGutter = 46.0;
+  static const double _overlayGutter = 56.0;
 
   @override
   void initState() {

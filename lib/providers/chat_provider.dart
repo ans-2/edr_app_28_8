@@ -132,6 +132,65 @@ class ChatProvider extends ChangeNotifier {
     }
   }
 
+  // ===== Single-file-per-chat policy helpers =====
+
+  /// Checks Firestore for any previously uploaded files in this chat.
+  Future<bool> hasExistingFileInChat() async {
+    if (_uid == null || _currentChatId == null) return false;
+    final qs = await FirebaseFirestore.instance
+        .collection('users')
+        .doc(_uid)
+        .collection('chats')
+        .doc(_currentChatId)
+        .collection('files')
+        .limit(1)
+        .get();
+    return qs.docs.isNotEmpty;
+  }
+
+  bool get _hasLocalPickedFile =>
+      _uploadedFileName != null && _uploadedFileBytes != null;
+
+  Future<void> _showSingleFileDialog(BuildContext context) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1F1F1F),
+        title: const Text('One file per plan', style: TextStyle(color: Colors.white)),
+        content: const Text(
+          'This plan already has a file attached. '
+          'To upload another file, please start a new plan.',
+          style: TextStyle(color: Colors.white70),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              Navigator.of(ctx).pop();
+              await newChat();
+            },
+            child: const Text('Start new plan'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Call this from UI instead of [pickFile] to enforce the single-file policy.
+  Future<void> pickFileWithSingleFilePolicy(BuildContext context) async {
+    _assertReady();
+    // If a file exists in Firestore OR already picked locally for this chat, block.
+    final existsRemotely = await hasExistingFileInChat();
+    if (existsRemotely || _hasLocalPickedFile) {
+      await _showSingleFileDialog(context);
+      return;
+    }
+    await pickFile();
+  }
+
   // ===== File picker APIs (kept for UploadScreen) =====
   Future<void> pickFile() async {
     try {
@@ -220,6 +279,13 @@ class ChatProvider extends ChangeNotifier {
         'filename': fname,
         'base64': base64Encode(fileBytes),
       });
+    }
+
+    // Enforce one-file-per-chat at send-time too (belt & braces).
+    if (filesPayload.length > 1) {
+      setError('Only one file per plan is allowed. Sending the first file only.');
+      // keep only the first file
+      filesPayload.removeRange(1, filesPayload.length);
     }
 
     // Update local counter for UI

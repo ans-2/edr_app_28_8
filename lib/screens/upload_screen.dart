@@ -475,7 +475,8 @@ class _UploadScreenState extends State<UploadScreen>
                 onTap: chatProvider.isLoading
                     ? null
                     : () async {
-                        await chatProvider.pickFile();
+                        // MODIFIED: enforce one file per chat
+                        await chatProvider.pickFileWithSingleFilePolicy(context);
                         setState(() {
                           if (chatProvider.uploadedFileName != null &&
                               chatProvider.uploadedFileBytes != null) {
@@ -540,6 +541,8 @@ class _UploadScreenState extends State<UploadScreen>
                                       section.uploadedFileBytes = null;
                                       _getPdfViewerControllerForIndex(index)?.jumpToPage(1);
                                     });
+                                    // MODIFIED: tell provider we cleared the local selection
+                                    chatProvider.clearUploadedFile();
                                     _saveCurrentDraft();
                                   },
                             tooltip: 'Clear uploaded file',
