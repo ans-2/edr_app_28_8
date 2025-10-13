@@ -79,13 +79,13 @@ class ChatProvider extends ChangeNotifier {
     if (qs.docs.isNotEmpty) return qs.docs.first.id;
 
     // No chats yet → create via callable (client writes are blocked by rules)
-    return await FunctionsService().createChat(title: 'New chat');
+    return await FunctionsService().createChat(title: 'New plan');
   }
 
   Future<void> newChat() async {
     _assertReady();
     try {
-      final id = await FunctionsService().createChat(title: 'New chat');
+      final id = await FunctionsService().createChat(title: 'New plan');
       await selectChat(id);
     } on FirebaseFunctionsException catch (e) {
       setError(e.message ?? e.code);
@@ -262,7 +262,7 @@ class ChatProvider extends ChangeNotifier {
     _assertReady();
 
     if (_currentChatId == null) {
-      final id = await FunctionsService().createChat(title: 'New chat');
+      final id = await FunctionsService().createChat(title: 'New plan');
       await selectChat(id);
     }
 

@@ -62,7 +62,7 @@ class ChatDrawer extends StatelessWidget {
                   color: isBusy ? _disabled : Colors.white,
                 ),
                 title: Text(
-                  'New Plans',
+                  'New Plan', // ← renamed
                   style: TextStyle(
                     color: isBusy ? _disabled : Colors.white,
                     fontWeight: FontWeight.w700,
@@ -268,10 +268,13 @@ class ChatDrawer extends StatelessWidget {
           await UiLoading.wrap(() async {
             await FunctionsService().renameChat(chatId: chatId, title: newTitle);
           });
+          if (!context.mounted) return; // ← guard
           _toast(context, 'Plan renamed');
         } on FirebaseFunctionsException catch (e) {
+          if (!context.mounted) return; // ← guard
           _toast(context, 'Rename failed: ${e.message ?? e.code}');
         } catch (e) {
+          if (!context.mounted) return; // ← guard
           _toast(context, 'Rename failed: $e');
         }
       }
@@ -316,10 +319,13 @@ class ChatDrawer extends StatelessWidget {
           }
         });
 
+        if (!context.mounted) return; // ← guard
         _toast(context, 'Plan deleted');
       } on FirebaseFunctionsException catch (e) {
+        if (!context.mounted) return; // ← guard
         _toast(context, 'Delete failed: ${e.message ?? e.code}');
       } catch (e) {
+        if (!context.mounted) return; // ← guard
         _toast(context, 'Delete failed: $e');
       }
     }
@@ -345,6 +351,7 @@ class ChatDrawer extends StatelessWidget {
       }
     } catch (e) {
       // Non-fatal: just log to a snackbar to help debug if needed.
+      if (!context.mounted) return; // ← guard
       _toast(context, 'Could not select next plan: $e');
     }
   }

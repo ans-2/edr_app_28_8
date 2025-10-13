@@ -563,13 +563,13 @@ async function computeNextChatTitle(uid: string): Promise<string> {
   let maxN = 0;
   chatsSnap.forEach((d) => {
     const tit = (d.get("title") as string | undefined)?.toString() ?? "";
-    const m = tit.match(/^chat[\s-]?(\d+)$/i);
+    const m = tit.match(/^(?:chat|plan)[\s-]?(\d+)$/i);
     if (m) {
       const n = parseInt(m[1], 10);
       if (Number.isFinite(n) && n > maxN) maxN = n;
     }
   });
-  return `Chat-${maxN + 1}`;
+  return `Plan-${maxN + 1}`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -585,9 +585,9 @@ export const createChat = onCall<CreateChatData>(
     if (!uid) throw new HttpsError("unauthenticated", "Sign-in required");
     await ensureUser(uid);
 
-    const raw = (request.data?.title ?? "New chat").toString().trim();
+    const raw = (request.data?.title ?? "New plan").toString().trim();
     const needsAuto =
-      raw.length === 0 || /^new chat$/i.test(raw) || /^chat$/i.test(raw);
+      raw.length === 0 || /^(?:new\s+chat|chat|new\s+plan|plan)$/i.test(raw);
 
     const uRef = db.collection("users").doc(uid);
     const chatRef = uRef.collection("chats").doc();
@@ -600,7 +600,7 @@ export const createChat = onCall<CreateChatData>(
       tx.set(countersRef, { nextChatNo: nextChatNo + 1 }, { merge: true });
 
       const chatNo = nextChatNo;
-      const title = needsAuto ? `Chat-${chatNo}` : raw.substring(0, 120);
+      const title = needsAuto ? `Plan-${chatNo}` : raw.substring(0, 120);
 
       tx.set(chatRef, {
         id: chatRef.id,

@@ -47,9 +47,6 @@ class _ChatScreenState extends State<ChatScreen> {
   static const Color _accentBlue = Color(0xFF2196F3);
   static const Color _errorRed = Color(0xFFD32F2F);
 
-  // Reserve a little bottom space so the overlay never covers text
-  static const double _overlayGutter = 56.0;
-
   @override
   void initState() {
     super.initState();
@@ -320,7 +317,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 },
               )
             : const Text(
-                'CHAT',
+                'PLAN',
                 style: TextStyle(
                   color: _text,
                   fontWeight: FontWeight.w700,
@@ -397,189 +394,166 @@ class _ChatScreenState extends State<ChatScreen> {
                     ),
                   ],
                 ),
-                child: Stack(
+                // ✨ No overlay on top of text anymore; footer keeps controls out of the flow.
+                child: Column(
                   children: [
-                    // Pages
-                    Positioned.fill(
-                      child: assistantOnly.isEmpty
-                          ? _placeholderMarkdown(context)
-                          : PageView.builder(
-                              controller: _responsesPager,
-                              physics: const PageScrollPhysics(),
-                              onPageChanged: (i) {
-                                setState(() => _currentRespIndex = i);
-                              },
-                              itemCount: assistantOnly.length,
-                              itemBuilder: (context, index) {
-                                final resp = assistantOnly[index].text;
-                                return SingleChildScrollView(
-                                  keyboardDismissBehavior:
-                                      ScrollViewKeyboardDismissBehavior.onDrag,
-                                  child: Padding(
-                                    // Reserve space so overlays never cover the text
-                                    padding: const EdgeInsets.only(bottom: _overlayGutter),
-                                    child: MarkdownBody(
-                                      data: resp,
-                                      selectable: true,
-                                      softLineBreak: true,
-                                      onTapLink: (text, href, title) {
-                                        if (href != null) {
-                                          launchUrl(Uri.parse(href),
-                                              mode: LaunchMode.externalApplication);
-                                        }
-                                      },
-                                      styleSheet:
-                                          MarkdownStyleSheet.fromTheme(Theme.of(context))
-                                              .copyWith(
-                                        p: const TextStyle(
-                                            fontSize: 15.5, height: 1.45, color: _text),
-                                        h1: const TextStyle(
-                                            fontSize: 22,
-                                            fontWeight: FontWeight.w800,
-                                            color: _text),
-                                        h2: const TextStyle(
-                                            fontSize: 19,
-                                            fontWeight: FontWeight.w700,
-                                            color: _text),
-                                        h3: const TextStyle(
-                                            fontSize: 17,
-                                            fontWeight: FontWeight.w700,
-                                            color: _text),
-                                        em: const TextStyle(
-                                            fontStyle: FontStyle.italic, color: _text),
-                                        strong: const TextStyle(
-                                            fontWeight: FontWeight.w800, color: _text),
-                                        code: const TextStyle(
-                                            fontFamily: 'monospace',
-                                            fontSize: 13,
-                                            color: _text),
-                                        codeblockPadding: const EdgeInsets.all(10),
-                                        codeblockDecoration: BoxDecoration(
-                                          color: const Color(0xFF151515),
-                                          borderRadius: BorderRadius.circular(8),
-                                          border: Border.all(color: Colors.white24),
-                                        ),
-                                        blockquotePadding: const EdgeInsets.all(10),
-                                        blockquoteDecoration: const BoxDecoration(
-                                          color: Color(0xFF151515),
-                                          border: Border(
-                                            left: BorderSide(color: Colors.white54, width: 3),
+                    // Scrollable content + (optional) side arrows *inside* this area.
+                    Expanded(
+                      child: Stack(
+                        children: [
+                          Positioned.fill(
+                            child: assistantOnly.isEmpty
+                                ? _placeholderMarkdown(context)
+                                : PageView.builder(
+                                    controller: _responsesPager,
+                                    physics: const PageScrollPhysics(),
+                                    onPageChanged: (i) {
+                                      setState(() => _currentRespIndex = i);
+                                    },
+                                    itemCount: assistantOnly.length,
+                                    itemBuilder: (context, index) {
+                                      final resp = assistantOnly[index].text;
+                                      return SingleChildScrollView(
+                                        keyboardDismissBehavior:
+                                            ScrollViewKeyboardDismissBehavior.onDrag,
+                                        child: MarkdownBody(
+                                          data: resp,
+                                          selectable: true,
+                                          softLineBreak: true,
+                                          onTapLink: (text, href, title) {
+                                            if (href != null) {
+                                              launchUrl(Uri.parse(href),
+                                                  mode: LaunchMode.externalApplication);
+                                            }
+                                          },
+                                          styleSheet:
+                                              MarkdownStyleSheet.fromTheme(Theme.of(context))
+                                                  .copyWith(
+                                            p: const TextStyle(
+                                                fontSize: 15.5, height: 1.45, color: _text),
+                                            h1: const TextStyle(
+                                                fontSize: 22,
+                                                fontWeight: FontWeight.w800,
+                                                color: _text),
+                                            h2: const TextStyle(
+                                                fontSize: 19,
+                                                fontWeight: FontWeight.w700,
+                                                color: _text),
+                                            h3: const TextStyle(
+                                                fontSize: 17,
+                                                fontWeight: FontWeight.w700,
+                                                color: _text),
+                                            em: const TextStyle(
+                                                fontStyle: FontStyle.italic, color: _text),
+                                            strong: const TextStyle(
+                                                fontWeight: FontWeight.w800, color: _text),
+                                            code: const TextStyle(
+                                                fontFamily: 'monospace',
+                                                fontSize: 13,
+                                                color: _text),
+                                            codeblockPadding: const EdgeInsets.all(10),
+                                            codeblockDecoration: BoxDecoration(
+                                              color: const Color(0xFF151515),
+                                              borderRadius: BorderRadius.circular(8),
+                                              border: Border.all(color: Colors.white24),
+                                            ),
+                                            blockquotePadding: const EdgeInsets.all(10),
+                                            blockquoteDecoration: const BoxDecoration(
+                                              color: Color(0xFF151515),
+                                              border: Border(
+                                                left:
+                                                    BorderSide(color: Colors.white54, width: 3),
+                                              ),
+                                            ),
+                                            horizontalRuleDecoration: const BoxDecoration(
+                                              border: Border(
+                                                top: BorderSide(
+                                                    color: Colors.white24, width: 1),
+                                              ),
+                                            ),
+                                            listBullet: const TextStyle(color: _text),
+                                            tableBorder:
+                                                TableBorder.all(color: Colors.white24),
+                                            tableHead: const TextStyle(
+                                                fontWeight: FontWeight.w700, color: _text),
+                                            tableBody: const TextStyle(color: _text),
+                                            a: const TextStyle(
+                                              color: _accentBlue,
+                                              decoration: TextDecoration.underline,
+                                              decorationColor: _accentBlue,
+                                            ),
                                           ),
                                         ),
-                                        horizontalRuleDecoration: const BoxDecoration(
-                                          border: Border(
-                                            top: BorderSide(color: Colors.white24, width: 1),
-                                          ),
-                                        ),
-                                        listBullet: const TextStyle(color: _text),
-                                        tableBorder: TableBorder.all(color: Colors.white24),
-                                        tableHead: const TextStyle(
-                                            fontWeight: FontWeight.w700, color: _text),
-                                        tableBody: const TextStyle(color: _text),
-                                        a: const TextStyle(
-                                          color: _accentBlue,
-                                          decoration: TextDecoration.underline,
-                                          decorationColor: _accentBlue,
-                                        ),
-                                      ),
-                                    ),
+                                      );
+                                    },
                                   ),
-                                );
-                              },
+                          ),
+
+                          // Left/Right arrows (do not overlap footer; they sit over the content area only)
+                          if (assistantOnly.length > 1) ...[
+                            Positioned(
+                              left: -18,
+                              top: 0,
+                              bottom: 0,
+                              child: Center(
+                                child: IconButton(
+                                  tooltip: 'Previous response',
+                                  icon: const Icon(Icons.chevron_left, size: 32, color: _text),
+                                  onPressed: _currentRespIndex > 0
+                                      ? () => _responsesPager.previousPage(
+                                            duration: const Duration(milliseconds: 250),
+                                            curve: Curves.easeOut,
+                                          )
+                                      : null,
+                                ),
+                              ),
                             ),
+                            Positioned(
+                              right: -18,
+                              top: 0,
+                              bottom: 0,
+                              child: Center(
+                                child: IconButton(
+                                  tooltip: 'Next response',
+                                  icon:
+                                      const Icon(Icons.chevron_right, size: 32, color: _text),
+                                  onPressed: _currentRespIndex < assistantOnly.length - 1
+                                      ? () => _responsesPager.nextPage(
+                                            duration: const Duration(milliseconds: 250),
+                                            curve: Curves.easeOut,
+                                          )
+                                      : null,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
                     ),
 
-                    // Left/Right arrows
-                    if (assistantOnly.length > 1) ...[
-                      Positioned(
-                        left: -18,
-                        top: 0,
-                        bottom: 0,
-                        child: Center(
-                          child: IconButton(
-                            tooltip: 'Previous response',
-                            icon: const Icon(Icons.chevron_left, size: 32, color: _text),
-                            onPressed: _currentRespIndex > 0
-                                ? () => _responsesPager.previousPage(
-                                      duration: const Duration(milliseconds: 250),
-                                      curve: Curves.easeOut,
-                                    )
-                                : null,
-                          ),
-                        ),
-                      ),
-                      Positioned(
-                        right: -18,
-                        top: 0,
-                        bottom: 0,
-                        child: Center(
-                          child: IconButton(
-                            tooltip: 'Next response',
-                            icon: const Icon(Icons.chevron_right, size: 32, color: _text),
-                            onPressed: _currentRespIndex < assistantOnly.length - 1
-                                ? () => _responsesPager.nextPage(
-                                      duration: const Duration(milliseconds: 250),
-                                      curve: Curves.easeOut,
-                                    )
-                                : null,
-                          ),
-                        ),
-                      ),
-                    ],
-
-                    // Page indicator
-                    Positioned(
-                      right: -1,
-                      bottom: -1,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.4),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
+                    // Error banner (if any) just above the footer
+                    if (chatProvider.error != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6, bottom: 6),
                         child: Text(
-                          assistantOnly.isEmpty
-                              ? '0 / 0'
-                              : '${_currentRespIndex + 1} / ${assistantOnly.length}',
+                          'Error: ${chatProvider.error!}',
+                          textAlign: TextAlign.center,
                           style: const TextStyle(
-                            color: _text,
-                            fontSize: 12,
+                            color: _errorRed,
+                            fontSize: 14,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
                       ),
+
+                    // 🔻 Compact footer bar: page indicator + "Rate the output" + Good / Bad
+                    _buildOutputFooter(
+                      pageLabel: assistantOnly.isEmpty
+                          ? '0 / 0'
+                          : '${_currentRespIndex + 1} / ${assistantOnly.length}',
+                      chatProvider: chatProvider,
+                      currentAssistant: currentAssistant,
                     ),
-
-                    // Feedback bar — compact, bottom-right
-                    if (currentAssistant != null && currentAssistant.id != null)
-                      Positioned(
-                        left: 0,
-                        bottom: 0,
-                        child: _buildFeedbackBar(
-                          chatProvider: chatProvider,
-                          message: currentAssistant,
-                        ),
-                      ),
-
-                    // Error (if any)
-                    if (chatProvider.error != null)
-                      Positioned(
-                        left: 0,
-                        right: 0,
-                        bottom: 36,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 8.0),
-                          child: Text(
-                            'Error: ${chatProvider.error!}',
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                              color: _errorRed,
-                              fontSize: 15,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                        ),
-                      ),
                   ],
                 ),
               ),
@@ -711,8 +685,121 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
-  /// Compact thumbs bar used in the assistant output viewer.
-  /// Smaller, subtle, and docked bottom-right.
+  /// Compact footer row with page indicator (left), "Rate the output" (center-right),
+  /// and Good/Bad actions (far right).
+  Widget _buildOutputFooter({
+    required String pageLabel,
+    required ChatProvider chatProvider,
+    required ChatMessage? currentAssistant,
+  }) {
+    final bool disabled = chatProvider.isLoading || currentAssistant?.id == null;
+    final String? messageId = currentAssistant?.id;
+    final bool isPositive = currentAssistant?.feedback == 'positive';
+    final bool isNegative = currentAssistant?.feedback == 'negative';
+
+    return Container(
+      height: 34,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFF141414),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: Colors.white24, width: 1),
+      ),
+      child: Row(
+        children: [
+          // Page indicator (left)
+          Text(
+            pageLabel,
+            style: const TextStyle(
+              color: _text,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.2,
+            ),
+          ),
+          const Spacer(),
+          // Label
+          Text(
+            'Rate the output?',
+            style: TextStyle(
+              color: _textMuted.withValues(alpha: 0.85),
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.2,
+            ),
+          ),
+          const SizedBox(width: 40),
+          // Good
+          InkWell(
+            onTap: disabled
+                ? null
+                : () => chatProvider.toggleMessageFeedback(messageId!, 'positive'),
+            borderRadius: BorderRadius.circular(6),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              child: Row(
+                children: [
+                  Icon(
+                    isPositive ? Icons.thumb_up : Icons.thumb_up_outlined,
+                    size: 16,
+                    color: disabled
+                        ? _textMuted.withValues(alpha: 0.5)
+                        : (isPositive ? _accentGreen : _text),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    'Good',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: disabled
+                          ? _textMuted.withValues(alpha: 0.5)
+                          : (isPositive ? _accentGreen : _text),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          // Bad
+          InkWell(
+            onTap: disabled
+                ? null
+                : () => chatProvider.toggleMessageFeedback(messageId!, 'negative'),
+            borderRadius: BorderRadius.circular(6),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              child: Row(
+                children: [
+                  Icon(
+                    isNegative ? Icons.thumb_down : Icons.thumb_down_outlined,
+                    size: 16,
+                    color: disabled
+                        ? _textMuted.withValues(alpha: 0.5)
+                        : (isNegative ? _errorRed : _text),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    'Bad',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: disabled
+                          ? _textMuted.withValues(alpha: 0.5)
+                          : (isNegative ? _errorRed : _text),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Legacy compact thumbs-only (kept but unused now).
   Widget _buildFeedbackBar({
     required ChatProvider chatProvider,
     required ChatMessage message,
