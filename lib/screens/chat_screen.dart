@@ -47,6 +47,9 @@ class _ChatScreenState extends State<ChatScreen> {
   static const Color _accentBlue = Color(0xFF2196F3);
   static const Color _errorRed = Color(0xFFD32F2F);
 
+  // Reserve a little bottom space so the overlay never covers text
+  static const double _overlayGutter = 46.0;
+
   @override
   void initState() {
     super.initState();
@@ -250,7 +253,6 @@ class _ChatScreenState extends State<ChatScreen> {
       _lastAssistantCount = assistantOnly.length;
       if (assistantOnly.isNotEmpty) {
         final lastIndex = assistantOnly.length - 1;
-        // Jump (no animation) the first frame; then set state index
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) {
             _responsesPager.jumpToPage(lastIndex);
@@ -266,6 +268,14 @@ class _ChatScreenState extends State<ChatScreen> {
     final userMessagesForConsole =
         chatProvider.messages.where((m) => m.isUserMessage).toList();
 
+    // Current assistant message for feedback bar
+    final ChatMessage? currentAssistant =
+        (assistantOnly.isNotEmpty &&
+                _currentRespIndex >= 0 &&
+                _currentRespIndex < assistantOnly.length)
+            ? assistantOnly[_currentRespIndex]
+            : null;
+
     return Scaffold(
       backgroundColor: _bg,
       resizeToAvoidBottomInset: true,
@@ -276,7 +286,6 @@ class _ChatScreenState extends State<ChatScreen> {
           builder: (ctx) => IconButton(
             icon: const Icon(Icons.menu_rounded, color: _text, size: 28),
             onPressed: () {
-              // Unfocus first to prevent keyboard popping when opening drawer
               FocusScope.of(ctx).unfocus();
               WidgetsBinding.instance.addPostFrameCallback((_) {
                 Scaffold.of(ctx).openDrawer();
@@ -284,7 +293,6 @@ class _ChatScreenState extends State<ChatScreen> {
             },
           ),
         ),
-        // ← live chat title (falls back to "CHAT"/"Untitled")
         title: (chatProvider.currentChatId != null && auth.user != null)
             ? StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
                 stream: FirebaseFirestore.instance
@@ -322,7 +330,6 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
         centerTitle: true,
         actions: [
-          // Rename chat (disabled while busy or no chat)
           IconButton(
             tooltip: 'Rename plan',
             icon: const Icon(Icons.edit, color: _text),
@@ -330,7 +337,6 @@ class _ChatScreenState extends State<ChatScreen> {
                 ? null
                 : () => _renameCurrentChat(chatProvider.currentChatId!),
           ),
-          // Delete chat (already guarded by busy/null)
           IconButton(
             icon: const Icon(Icons.delete_forever_rounded, color: _textMuted),
             tooltip: 'Delete plan',
@@ -341,15 +347,13 @@ class _ChatScreenState extends State<ChatScreen> {
         ],
       ),
 
-      // Left drawer
       drawer: ChatDrawer(
         uid: auth.user?.uid,
         currentChatId: chatProvider.currentChatId,
-        isBusy: chatProvider.isLoading, // ← DISABLES switching/new chat while busy
+        isBusy: chatProvider.isLoading,
         onSelectChat: (id) async {
           Navigator.of(context).pop();
           await context.read<ChatProvider>().selectChat(id);
-          // reset pager index
           setState(() {
             _currentRespIndex = 0;
             _lastAssistantCount = 0;
@@ -365,18 +369,16 @@ class _ChatScreenState extends State<ChatScreen> {
         },
       ),
 
-      // Dismiss keyboard when drawer opens
       onDrawerChanged: (isOpen) {
         if (isOpen) _dismissKeyboard();
       },
 
       body: GestureDetector(
-        behavior: HitTestBehavior
-            .deferToChild, // ← keep child gestures intact (no tap stealing)
-        onTap: _dismissKeyboard, // ← light tap to dismiss only
+        behavior: HitTestBehavior.deferToChild,
+        onTap: _dismissKeyboard,
         child: Column(
           children: [
-            // Top: Page-like AI Output (isolated so it won't cause rebuild jank while typing)
+            // Top: Page-like AI Output
             RepaintBoundary(
               child: Container(
                 height: MediaQuery.of(context).size.height * 0.45,
@@ -413,69 +415,72 @@ class _ChatScreenState extends State<ChatScreen> {
                                 return SingleChildScrollView(
                                   keyboardDismissBehavior:
                                       ScrollViewKeyboardDismissBehavior.onDrag,
-                                  child: MarkdownBody(
-                                    data: resp,
-                                    selectable: true,
-                                    softLineBreak: true,
-                                    onTapLink: (text, href, title) {
-                                      if (href != null) {
-                                        launchUrl(Uri.parse(href),
-                                            mode: LaunchMode.externalApplication);
-                                      }
-                                    },
-                                    styleSheet:
-                                        MarkdownStyleSheet.fromTheme(Theme.of(context))
-                                            .copyWith(
-                                      p: const TextStyle(
-                                          fontSize: 15.5, height: 1.45, color: _text),
-                                      h1: const TextStyle(
-                                          fontSize: 22,
-                                          fontWeight: FontWeight.w800,
-                                          color: _text),
-                                      h2: const TextStyle(
-                                          fontSize: 19,
-                                          fontWeight: FontWeight.w700,
-                                          color: _text),
-                                      h3: const TextStyle(
-                                          fontSize: 17,
-                                          fontWeight: FontWeight.w700,
-                                          color: _text),
-                                      em: const TextStyle(
-                                          fontStyle: FontStyle.italic, color: _text),
-                                      strong: const TextStyle(
-                                          fontWeight: FontWeight.w800, color: _text),
-                                      code: const TextStyle(
-                                          fontFamily: 'monospace',
-                                          fontSize: 13,
-                                          color: _text),
-                                      codeblockPadding: const EdgeInsets.all(10),
-                                      codeblockDecoration: BoxDecoration(
-                                        color: const Color(0xFF151515),
-                                        borderRadius: BorderRadius.circular(8),
-                                        border: Border.all(color: Colors.white24),
-                                      ),
-                                      blockquotePadding: const EdgeInsets.all(10),
-                                      blockquoteDecoration: const BoxDecoration(
-                                        color: Color(0xFF151515),
-                                        border: Border(
-                                            left:
-                                                BorderSide(color: Colors.white54, width: 3)),
-                                      ),
-                                      horizontalRuleDecoration: const BoxDecoration(
-                                        border: Border(
-                                            top: BorderSide(
-                                                color: Colors.white24, width: 1)),
-                                      ),
-                                      listBullet: const TextStyle(color: _text),
-                                      tableBorder:
-                                          TableBorder.all(color: Colors.white24),
-                                      tableHead: const TextStyle(
-                                          fontWeight: FontWeight.w700, color: _text),
-                                      tableBody: const TextStyle(color: _text),
-                                      a: const TextStyle(
-                                        color: _accentBlue,
-                                        decoration: TextDecoration.underline,
-                                        decorationColor: _accentBlue,
+                                  child: Padding(
+                                    // Reserve space so overlays never cover the text
+                                    padding: const EdgeInsets.only(bottom: _overlayGutter),
+                                    child: MarkdownBody(
+                                      data: resp,
+                                      selectable: true,
+                                      softLineBreak: true,
+                                      onTapLink: (text, href, title) {
+                                        if (href != null) {
+                                          launchUrl(Uri.parse(href),
+                                              mode: LaunchMode.externalApplication);
+                                        }
+                                      },
+                                      styleSheet:
+                                          MarkdownStyleSheet.fromTheme(Theme.of(context))
+                                              .copyWith(
+                                        p: const TextStyle(
+                                            fontSize: 15.5, height: 1.45, color: _text),
+                                        h1: const TextStyle(
+                                            fontSize: 22,
+                                            fontWeight: FontWeight.w800,
+                                            color: _text),
+                                        h2: const TextStyle(
+                                            fontSize: 19,
+                                            fontWeight: FontWeight.w700,
+                                            color: _text),
+                                        h3: const TextStyle(
+                                            fontSize: 17,
+                                            fontWeight: FontWeight.w700,
+                                            color: _text),
+                                        em: const TextStyle(
+                                            fontStyle: FontStyle.italic, color: _text),
+                                        strong: const TextStyle(
+                                            fontWeight: FontWeight.w800, color: _text),
+                                        code: const TextStyle(
+                                            fontFamily: 'monospace',
+                                            fontSize: 13,
+                                            color: _text),
+                                        codeblockPadding: const EdgeInsets.all(10),
+                                        codeblockDecoration: BoxDecoration(
+                                          color: const Color(0xFF151515),
+                                          borderRadius: BorderRadius.circular(8),
+                                          border: Border.all(color: Colors.white24),
+                                        ),
+                                        blockquotePadding: const EdgeInsets.all(10),
+                                        blockquoteDecoration: const BoxDecoration(
+                                          color: Color(0xFF151515),
+                                          border: Border(
+                                            left: BorderSide(color: Colors.white54, width: 3),
+                                          ),
+                                        ),
+                                        horizontalRuleDecoration: const BoxDecoration(
+                                          border: Border(
+                                            top: BorderSide(color: Colors.white24, width: 1),
+                                          ),
+                                        ),
+                                        listBullet: const TextStyle(color: _text),
+                                        tableBorder: TableBorder.all(color: Colors.white24),
+                                        tableHead: const TextStyle(
+                                            fontWeight: FontWeight.w700, color: _text),
+                                        tableBody: const TextStyle(color: _text),
+                                        a: const TextStyle(
+                                          color: _accentBlue,
+                                          decoration: TextDecoration.underline,
+                                          decorationColor: _accentBlue,
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -545,6 +550,17 @@ class _ChatScreenState extends State<ChatScreen> {
                       ),
                     ),
 
+                    // Feedback bar — compact, bottom-right
+                    if (currentAssistant != null && currentAssistant.id != null)
+                      Positioned(
+                        left: 0,
+                        bottom: 0,
+                        child: _buildFeedbackBar(
+                          chatProvider: chatProvider,
+                          message: currentAssistant,
+                        ),
+                      ),
+
                     // Error (if any)
                     if (chatProvider.error != null)
                       Positioned(
@@ -577,10 +593,8 @@ class _ChatScreenState extends State<ChatScreen> {
                 padding: const EdgeInsets.all(3.0),
                 child: ListView.builder(
                   controller: _conversationScrollController,
-                  keyboardDismissBehavior:
-                      ScrollViewKeyboardDismissBehavior.onDrag,
-                  itemCount:
-                      userMessagesForConsole.length + 1, // +1 for live input row
+                  keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                  itemCount: userMessagesForConsole.length + 1, // +1 for live input row
                   itemBuilder: (context, index) {
                     if (index < userMessagesForConsole.length) {
                       final message = userMessagesForConsole[index];
@@ -617,9 +631,7 @@ class _ChatScreenState extends State<ChatScreen> {
                             Text(
                               chatProvider.isLoading ? '' : '[INPUT]: ',
                               style: TextStyle(
-                                color: chatProvider.isLoading
-                                    ? _accentBlue
-                                    : _accentGreen,
+                                color: chatProvider.isLoading ? _accentBlue : _accentGreen,
                                 fontWeight: FontWeight.bold,
                                 fontSize: 16,
                                 fontFamily: 'monospace',
@@ -630,16 +642,14 @@ class _ChatScreenState extends State<ChatScreen> {
                                 controller: _integratedMessageController,
                                 focusNode: _integratedMessageFocusNode,
                                 minLines: 1,
-                                maxLines: 2, // ⬅ max 3 lines
+                                maxLines: 2,
                                 style: const TextStyle(
                                   color: _text,
                                   fontSize: 16,
                                   fontFamily: 'monospace',
                                 ),
                                 decoration: InputDecoration(
-                                  hintText: chatProvider.isLoading
-                                      ? ''
-                                      : 'Type your message here.....',
+                                  hintText: chatProvider.isLoading ? '' : 'Type your message here.....',
                                   hintStyle: TextStyle(
                                     color: _textMuted.withValues(alpha: 0.3),
                                     fontSize: 16,
@@ -649,18 +659,15 @@ class _ChatScreenState extends State<ChatScreen> {
                                   isDense: true,
                                   contentPadding: EdgeInsets.zero,
                                 ),
-                                // 🔧 smooth input: disable heavy IME features to prevent paste lag
                                 autocorrect: false,
                                 enableSuggestions: false,
                                 smartDashesType: SmartDashesType.disabled,
                                 smartQuotesType: SmartQuotesType.disabled,
-                                keyboardType: TextInputType.multiline, // ⬅ wrap nicely
-                                textInputAction: TextInputAction.send, // keep Enter => send
+                                keyboardType: TextInputType.multiline,
+                                textInputAction: TextInputAction.send,
                                 onTapOutside: (_) => _dismissKeyboard(),
-                                onSubmitted: (text) =>
-                                    _sendChatMessage(chatProvider),
-                                enabled: !chatProvider.isLoading &&
-                                    chatProvider.currentChatId != null,
+                                onSubmitted: (text) => _sendChatMessage(chatProvider),
+                                enabled: !chatProvider.isLoading && chatProvider.currentChatId != null,
                                 cursorColor: _accentGreen,
                               ),
                             ),
@@ -672,9 +679,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                   height: 16,
                                   child: CircularProgressIndicator(
                                     strokeWidth: 2,
-                                    valueColor: AlwaysStoppedAnimation<Color>(
-                                      _accentBlue,
-                                    ),
+                                    valueColor: AlwaysStoppedAnimation<Color>(_accentBlue),
                                   ),
                                 ),
                               ),
@@ -702,6 +707,55 @@ class _ChatScreenState extends State<ChatScreen> {
         styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
           p: const TextStyle(fontSize: 15.5, height: 1.45, color: _text),
         ),
+      ),
+    );
+  }
+
+  /// Compact thumbs bar used in the assistant output viewer.
+  /// Smaller, subtle, and docked bottom-right.
+  Widget _buildFeedbackBar({
+    required ChatProvider chatProvider,
+    required ChatMessage message,
+  }) {
+    final String? messageId = message.id;
+    if (messageId == null) return const SizedBox.shrink();
+
+    final bool isPositive = message.feedback == 'positive';
+    final bool isNegative = message.feedback == 'negative';
+
+    return Container(
+      margin: const EdgeInsets.only(right: 0, bottom: 0),
+      padding: const EdgeInsets.symmetric(horizontal: 0, vertical: 0),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.25),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          IconButton(
+            tooltip: isPositive ? 'Clear Positive' : 'Mark as Positive',
+            iconSize: 18,
+            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+            splashRadius: 16,
+            color: isPositive ? _accentGreen : _textMuted.withValues(alpha: 0.65),
+            icon: Icon(isPositive ? Icons.thumb_up : Icons.thumb_up_outlined),
+            onPressed: (chatProvider.isLoading)
+                ? null
+                : () => chatProvider.toggleMessageFeedback(messageId, 'positive'),
+          ),
+          const SizedBox(width: 2),
+          IconButton(
+            tooltip: isNegative ? 'Clear Negative' : 'Mark as Negative',
+            iconSize: 18,
+            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+            splashRadius: 16,
+            color: isNegative ? _errorRed : _textMuted.withValues(alpha: 0.65),
+            icon: Icon(isNegative ? Icons.thumb_down : Icons.thumb_down_outlined),
+            onPressed: (chatProvider.isLoading)
+                ? null
+                : () => chatProvider.toggleMessageFeedback(messageId, 'negative'),
+          ),
+        ],
       ),
     );
   }

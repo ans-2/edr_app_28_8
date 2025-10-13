@@ -757,6 +757,7 @@ export const addAssistantMessage = onCall<AssistantMessageData>(
         text,
         isUser: false,
         turn: turnNo,
+        feedback: "No Feedback", // ← default for every assistant message
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
       });
       tx.set(chatRef, { lastMessage: text, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
@@ -765,6 +766,57 @@ export const addAssistantMessage = onCall<AssistantMessageData>(
     });
 
     return { ok: true, messageId, turn };
+  }
+);
+
+/* ------------------------------------------------------------------ */
+/* NEW: Set / Clear feedback on an assistant message                   */
+/* ------------------------------------------------------------------ */
+type SetMessageFeedbackData = { chatId?: string; messageId?: string; feedback?: string | null };
+type SetMessageFeedbackResult = { ok: true; normalized: "positive" | "negative" | "No Feedback" };
+
+export const setMessageFeedback = onCall<SetMessageFeedbackData>(
+  { region: "us-central1" },
+  async (request: CallableRequest<SetMessageFeedbackData>): Promise<SetMessageFeedbackResult> => {
+    const uid = request.auth?.uid;
+    if (!uid) throw new HttpsError("unauthenticated", "Sign-in required");
+
+    const chatId = (request.data?.chatId || "").toString().trim();
+    const messageId = (request.data?.messageId || "").toString().trim();
+
+    // normalize incoming strings; accept old values too
+    const raw = (request.data?.feedback ?? "").toString().trim().toLowerCase();
+    let normalized: "positive" | "negative" | "No Feedback";
+    if (!raw || raw === "none" || raw === "neutral" || raw === "clear" || raw === "no feedback") {
+      normalized = "No Feedback";
+    } else if (raw === "up" || raw === "positive" || raw === "thumbsup") {
+      normalized = "positive";
+    } else if (raw === "down" || raw === "negative" || raw === "thumbsdown") {
+      normalized = "negative";
+    } else {
+      throw new HttpsError("invalid-argument", "feedback must be 'positive', 'negative', or 'No Feedback'");
+    }
+
+    if (!chatId || !messageId) {
+      throw new HttpsError("invalid-argument", "chatId and messageId are required");
+    }
+
+    const msgRef = db.collection("users").doc(uid).collection("chats").doc(chatId).collection("messages").doc(messageId);
+    const snap = await msgRef.get();
+    if (!snap.exists) throw new HttpsError("not-found", "Message not found");
+    if (snap.get("isUser") === true) {
+      throw new HttpsError("failed-precondition", "Only assistant messages can be rated");
+    }
+
+    await msgRef.set(
+      {
+        feedback: normalized,
+        feedbackAt: admin.firestore.FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+
+    return { ok: true, normalized };
   }
 );
 
@@ -1075,7 +1127,9 @@ export const callOpenAI = onCall<CallOpenAIData>(
     }
 
     // Merge previously saved + newly uploaded (unique)
-    const allFileIds = Array.from(new Set<string>([...persistentFileIds, ...uploadedNow.map((u) => u.fileId)]));
+const allFileIds = Array.from(
+  new Set<string>([ ...persistentFileIds, ...uploadedNow.map((u) => u.fileId) ])
+);
 
 // ---- Build Responses API input ----
 const toContentPart = (role: Role, text: string) => {

@@ -112,6 +112,9 @@ class ChatProvider extends ChangeNotifier {
             return ChatMessage(
               text: (data['text'] as String?) ?? '',
               isUserMessage: (data['isUser'] as bool?) ?? false,
+              id: d.id, // ← store Firestore id so we can rate this message
+              // 'positive' | 'negative' | null
+              feedback: data['feedback'] as String?,
             );
           }),
         );
@@ -256,7 +259,7 @@ class ChatProvider extends ChangeNotifier {
     }
 
     // ---- 2) Build multi-turn dialog for the model (recent history + new user turn) ----
-    List<Map<String, dynamic>> _buildDialogueWithHistory(String newestUserText) {
+    List<Map<String, dynamic>> buildDialogueWithHistory(String newestUserText) {
       // Take current streamed history, append the just-sent user message locally,
       // then keep the last N turns (messages, not turns) to stay concise.
       const int maxHistoryMessages = 14; // tweak as needed
@@ -278,7 +281,7 @@ class ChatProvider extends ChangeNotifier {
 
     // ---- 3) Get AI response with multi-turn context, then persist assistant message ----
     try {
-      final payloadMessages = _buildDialogueWithHistory(text);
+      final payloadMessages = buildDialogueWithHistory(text);
 
       final aiText = await FunctionsService().callOpenAI(
         messages: payloadMessages,
@@ -311,6 +314,52 @@ class ChatProvider extends ChangeNotifier {
       _isLoading = false;
       notifyListeners();
     }
+  }
+
+  /// NEW: Set or clear feedback on an assistant message.
+  /// [feedback] should be 'positive', 'negative', or null to clear.
+  Future<void> setMessageFeedback({
+    required String messageId,
+    required String? feedback,
+  }) async {
+    _assertReady();
+    if (_currentChatId == null) return;
+
+    final idx = _messages.indexWhere((m) => m.id == messageId);
+    if (idx == -1) return;
+
+    // Optimistic UI update
+    final prev = _messages[idx];
+    _messages[idx] = prev.copyWith(feedback: feedback);
+    notifyListeners();
+
+    try {
+      await FunctionsService().setMessageFeedback(
+        chatId: _currentChatId!,
+        messageId: messageId,
+        feedback: feedback, // 'positive' | 'negative' | null
+      );
+    } on FirebaseFunctionsException catch (e) {
+      // rollback + surface error
+      _messages[idx] = prev;
+      notifyListeners();
+      setError(e.message ?? e.code);
+    } catch (e) {
+      _messages[idx] = prev;
+      notifyListeners();
+      setError(e.toString());
+    }
+  }
+
+  /// NEW: Convenience for tap-to-toggle UX.
+  /// If the same value is tapped again, we clear the feedback.
+  Future<void> toggleMessageFeedback(String messageId, String value) async {
+    final msg = _messages.firstWhere(
+      (m) => m.id == messageId,
+      orElse: () => ChatMessage(text: '', isUserMessage: false),
+    );
+    final next = (msg.feedback == value) ? null : value; // toggle
+    await setMessageFeedback(messageId: messageId, feedback: next);
   }
 
   /// Clears only local UI state (cloud history stays in Firestore).

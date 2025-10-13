@@ -143,4 +143,29 @@ class FunctionsService {
       );
     }
   }
+
+  /// 👍👎 Set or clear feedback on an assistant message.
+  /// Cloud Function: setMessageFeedback({ chatId, messageId, feedback })
+  /// - feedback: 'positive' | 'negative' | null (null clears = “No Feedback”)
+  Future<void> setMessageFeedback({
+    required String chatId,
+    required String messageId,
+    String? feedback,
+  }) async {
+    await _ensureAuthFresh();
+    final callable = _fx.httpsCallable('setMessageFeedback');
+    final res = await callable.call(<String, dynamic>{
+      'chatId': chatId,
+      'messageId': messageId,
+      'feedback': feedback,
+    });
+    final data = res.data;
+    if (data is Map && data['ok'] != true) {
+      throw FirebaseFunctionsException(
+        code: 'internal',
+        message: 'setMessageFeedback failed: unexpected response',
+        details: data,
+      );
+    }
+  }
 }

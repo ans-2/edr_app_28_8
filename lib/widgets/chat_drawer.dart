@@ -332,7 +332,7 @@ class ChatDrawer extends StatelessWidget {
       final qs = await FirebaseFirestore.instance
           .collection('users')
           .doc(uid)
-          .collection('plans')
+          .collection('chats')
           .orderBy('updatedAt', descending: true)
           .limit(1)
           .get();
