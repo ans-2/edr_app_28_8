@@ -13,6 +13,7 @@ import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:concrete_plans/ui/ui_loading.dart'; // ← global loader
 import 'package:flutter/services.dart'; // ← for SmartDashesType/SmartQuotesType
+import 'package:concrete_plans/ui/loading_overlay.dart'; // ← ArcChaseSpinner
 
 /// The main chat interface screen with a cutting-edge design.
 /// Top: page-like viewer of assistant responses (swipe left/right).
@@ -387,17 +388,17 @@ class _ChatScreenState extends State<ChatScreen> {
                   border: Border.all(color: _border, width: 1),
                   boxShadow: [
                     BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.5),
+                      color: Colors.black.withOpacity(0.5),
                       spreadRadius: 3,
                       blurRadius: 15,
                       offset: const Offset(0, 8),
                     ),
                   ],
                 ),
-                // ✨ No overlay on top of text anymore; footer keeps controls out of the flow.
+                // ✨ Footer keeps controls out of the flow; overlay dims without blocking reading.
                 child: Column(
                   children: [
-                    // Scrollable content + (optional) side arrows *inside* this area.
+                    // Scrollable content + optional side arrows inside this area.
                     Expanded(
                       child: Stack(
                         children: [
@@ -420,12 +421,14 @@ class _ChatScreenState extends State<ChatScreen> {
                                           data: resp,
                                           selectable: true,
                                           softLineBreak: true,
-                                          onTapLink: (text, href, title) {
-                                            if (href != null) {
-                                              launchUrl(Uri.parse(href),
-                                                  mode: LaunchMode.externalApplication);
-                                            }
-                                          },
+                                          onTapLink: chatProvider.isLoading
+                                              ? null // disable links while loading
+                                              : (text, href, title) {
+                                                  if (href != null) {
+                                                    launchUrl(Uri.parse(href),
+                                                        mode: LaunchMode.externalApplication);
+                                                  }
+                                                },
                                           styleSheet:
                                               MarkdownStyleSheet.fromTheme(Theme.of(context))
                                                   .copyWith(
@@ -461,8 +464,8 @@ class _ChatScreenState extends State<ChatScreen> {
                                             blockquoteDecoration: const BoxDecoration(
                                               color: Color(0xFF151515),
                                               border: Border(
-                                                left:
-                                                    BorderSide(color: Colors.white54, width: 3),
+                                                left: BorderSide(
+                                                    color: Colors.white54, width: 3),
                                               ),
                                             ),
                                             horizontalRuleDecoration: const BoxDecoration(
@@ -489,7 +492,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                   ),
                           ),
 
-                          // Left/Right arrows (do not overlap footer; they sit over the content area only)
+                          // Left/Right arrows over content only (ENABLED while loading)
                           if (assistantOnly.length > 1) ...[
                             Positioned(
                               left: -18,
@@ -515,8 +518,7 @@ class _ChatScreenState extends State<ChatScreen> {
                               child: Center(
                                 child: IconButton(
                                   tooltip: 'Next response',
-                                  icon:
-                                      const Icon(Icons.chevron_right, size: 32, color: _text),
+                                  icon: const Icon(Icons.chevron_right, size: 32, color: _text),
                                   onPressed: _currentRespIndex < assistantOnly.length - 1
                                       ? () => _responsesPager.nextPage(
                                             duration: const Duration(milliseconds: 250),
@@ -527,6 +529,25 @@ class _ChatScreenState extends State<ChatScreen> {
                               ),
                             ),
                           ],
+
+                          // ✨ Dim overlay that DOES NOT block gestures (users can still read/scroll)
+                          Positioned.fill(
+                            child: AnimatedOpacity(
+                              opacity: chatProvider.isLoading ? 1.0 : 0.0,
+                              duration: const Duration(milliseconds: 150),
+                              child: IgnorePointer(
+                                // allow reading/scrolling/swiping through
+                                ignoring: true,
+                                child: Container(
+                                  color: Colors.black.withOpacity(0.15),
+                                  alignment: Alignment.center,
+                                  child: chatProvider.isLoading
+                                      ? const ArcChaseSpinner(size: 40)
+                                      : const SizedBox.shrink(),
+                                ),
+                              ),
+                            ),
+                          ),
                         ],
                       ),
                     ),
@@ -625,7 +646,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                 decoration: InputDecoration(
                                   hintText: chatProvider.isLoading ? '' : 'Type your message here.....',
                                   hintStyle: TextStyle(
-                                    color: _textMuted.withValues(alpha: 0.3),
+                                    color: _textMuted.withOpacity(0.3),
                                     fontSize: 16,
                                     fontFamily: 'monospace',
                                   ),
@@ -645,18 +666,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                 cursorColor: _accentGreen,
                               ),
                             ),
-                            if (chatProvider.isLoading)
-                              const Padding(
-                                padding: EdgeInsets.only(left: 8.0),
-                                child: SizedBox(
-                                  width: 16,
-                                  height: 16,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    valueColor: AlwaysStoppedAnimation<Color>(_accentBlue),
-                                  ),
-                                ),
-                              ),
+                            // ⛔️ No tiny spinner in the input row
                           ],
                         ),
                       );
@@ -722,7 +732,7 @@ class _ChatScreenState extends State<ChatScreen> {
           Text(
             'Rate the output?',
             style: TextStyle(
-              color: _textMuted.withValues(alpha: 0.85),
+              color: _textMuted.withOpacity(0.85),
               fontSize: 14,
               fontWeight: FontWeight.w600,
               letterSpacing: 0.2,
@@ -743,7 +753,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     isPositive ? Icons.thumb_up : Icons.thumb_up_outlined,
                     size: 16,
                     color: disabled
-                        ? _textMuted.withValues(alpha: 0.5)
+                        ? _textMuted.withOpacity(0.5)
                         : (isPositive ? _accentGreen : _text),
                   ),
                   const SizedBox(width: 6),
@@ -753,7 +763,7 @@ class _ChatScreenState extends State<ChatScreen> {
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
                       color: disabled
-                          ? _textMuted.withValues(alpha: 0.5)
+                          ? _textMuted.withOpacity(0.5)
                           : (isPositive ? _accentGreen : _text),
                     ),
                   ),
@@ -776,7 +786,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     isNegative ? Icons.thumb_down : Icons.thumb_down_outlined,
                     size: 16,
                     color: disabled
-                        ? _textMuted.withValues(alpha: 0.5)
+                        ? _textMuted.withOpacity(0.5)
                         : (isNegative ? _errorRed : _text),
                   ),
                   const SizedBox(width: 6),
@@ -786,7 +796,7 @@ class _ChatScreenState extends State<ChatScreen> {
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
                       color: disabled
-                          ? _textMuted.withValues(alpha: 0.5)
+                          ? _textMuted.withOpacity(0.5)
                           : (isNegative ? _errorRed : _text),
                     ),
                   ),
@@ -814,7 +824,7 @@ class _ChatScreenState extends State<ChatScreen> {
       margin: const EdgeInsets.only(right: 0, bottom: 0),
       padding: const EdgeInsets.symmetric(horizontal: 0, vertical: 0),
       decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.25),
+        color: Colors.black.withOpacity(0.25),
         borderRadius: BorderRadius.circular(12),
       ),
       child: Row(
@@ -824,7 +834,7 @@ class _ChatScreenState extends State<ChatScreen> {
             iconSize: 18,
             constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
             splashRadius: 16,
-            color: isPositive ? _accentGreen : _textMuted.withValues(alpha: 0.65),
+            color: isPositive ? _accentGreen : _textMuted.withOpacity(0.65),
             icon: Icon(isPositive ? Icons.thumb_up : Icons.thumb_up_outlined),
             onPressed: (chatProvider.isLoading)
                 ? null
@@ -836,7 +846,7 @@ class _ChatScreenState extends State<ChatScreen> {
             iconSize: 18,
             constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
             splashRadius: 16,
-            color: isNegative ? _errorRed : _textMuted.withValues(alpha: 0.65),
+            color: isNegative ? _errorRed : _textMuted.withOpacity(0.65),
             icon: Icon(isNegative ? Icons.thumb_down : Icons.thumb_down_outlined),
             onPressed: (chatProvider.isLoading)
                 ? null

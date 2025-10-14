@@ -275,46 +275,15 @@ class _UploadScreenState extends State<UploadScreen>
     _syncControllers();
   }
 
-  // UPDATED: This method now clears local state, creates a new chat, and navigates.
-  Future<void> _clearAllForCurrentChat() async {
+  // NEW: minimal "New Plan" — just create a new chat (no manual clearing).
+  Future<void> _startNewPlan() async {
     final chatProvider = context.read<ChatProvider>();
-    
-    // 1. Clear local UI state (draft)
-    for (var s in _documentSections) {
-      s.relevantDocController.clear();
-      s.slabPgsController.clear();
-      s.additionalCommentsController.clear();
-      s.uploadedFileName = null;
-      s.uploadedFileBytes = null;
-    }
-    _integratedMessageController.clear();
-
-    if (_documentSections.length > 1) {
-      for (int i = _documentSections.length - 1; i >= 1; i--) {
-        _documentSections[i].dispose();
-        _documentSections.removeAt(i);
-      }
-      _reinitializeTabController();
-    }
-    setState(() {});
-    
-    // 2. Clear draft cache for the current chat
-    if (_activeChatId != null) {
-      _drafts[_activeChatId!] =
-          const _UploadDraft(sections: [ _SectionDraft() ], initialMessage: '');
-    }
-
-    // 3. Create a new chat and switch the provider context
     await UiLoading.wrap(() async {
       await chatProvider.newChat();
     });
-
-    // 5. Show success message
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Upload screen cleared and a new plan has been started.'),
-        ),
+        const SnackBar(content: Text('Started a new plan.')),
       );
     }
   }
@@ -541,8 +510,6 @@ class _UploadScreenState extends State<UploadScreen>
                                       section.uploadedFileBytes = null;
                                       _getPdfViewerControllerForIndex(index)?.jumpToPage(1);
                                     });
-                                    // MODIFIED: tell provider we cleared the local selection
-                                    chatProvider.clearUploadedFile();
                                     _saveCurrentDraft();
                                   },
                             tooltip: 'Clear uploaded file',
@@ -656,13 +623,13 @@ class _UploadScreenState extends State<UploadScreen>
         ),
         centerTitle: true,
         actions: [
-          // Clear button (per-chat)
+          // New Plan button (per-chat)
           Padding(
             padding: const EdgeInsets.only(right: 8.0),
             child: OutlinedButton.icon(
-              icon: const Icon(Icons.clear, size: 18, color: _text),
+              icon: const Icon(Icons.add, size: 18, color: _text),
               label: Text(
-                'Clear',
+                'New Plan',
                 style: TextStyle(
                   color: chatProvider.isLoading ? Colors.white38 : _textMuted,
                   fontSize: 14,
@@ -679,7 +646,7 @@ class _UploadScreenState extends State<UploadScreen>
                 backgroundColor: Colors.transparent,
                 foregroundColor: _text,
               ),
-              onPressed: chatProvider.isLoading ? null : _clearAllForCurrentChat,
+              onPressed: chatProvider.isLoading ? null : _startNewPlan,
             ),
           ),
           const Padding(
