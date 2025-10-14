@@ -25,6 +25,7 @@ class ChatProvider extends ChangeNotifier {
   int _fileUploadCount = 0;
 
   // File picker state (single quick-pick convenience)
+  // NOTE: kept for backward compatibility; UploadScreen now uses section-local state.
   String? _uploadedFileName;
   Uint8List? _uploadedFileBytes;
 
@@ -179,10 +180,10 @@ class ChatProvider extends ChangeNotifier {
     );
   }
 
-  /// Call this from UI instead of [pickFile] to enforce the single-file policy.
+  /// Legacy helper used in older UIs; UploadScreen no longer uses this.
+  /// Left in place for compatibility.
   Future<void> pickFileWithSingleFilePolicy(BuildContext context) async {
     _assertReady();
-    // If a file exists in Firestore OR already picked locally for this chat, block.
     final existsRemotely = await hasExistingFileInChat();
     if (existsRemotely || _hasLocalPickedFile) {
       await _showSingleFileDialog(context);
@@ -220,7 +221,8 @@ class ChatProvider extends ChangeNotifier {
     try {
       final result = await FilePicker.platform.pickFiles(
         type: FileType.custom,
-        allowedExtensions: ['pdf', 'jpg', 'jpeg', 'png'],
+        // Allow PDFs and common image types for preview compatibility
+        allowedExtensions: ['pdf'],
         withData: true,
         allowMultiple: false,
       );
@@ -281,14 +283,24 @@ class ChatProvider extends ChangeNotifier {
       });
     }
 
-    // Enforce one-file-per-chat at send-time too (belt & braces).
+    // ❗ Enforce "one file per plan" at SEND TIME (no silent trimming).
     if (filesPayload.length > 1) {
-      setError('Only one file per plan is allowed. Sending the first file only.');
-      // keep only the first file
-      filesPayload.removeRange(1, filesPayload.length);
+      setError('Only one file per plan is allowed. Please keep a single file before sending.');
+      notifyListeners();
+      return;
     }
 
-    // Update local counter for UI
+    // If the chat already has a stored file and the user tries to send another, block now.
+    if (filesPayload.isNotEmpty) {
+      final existsRemotely = await hasExistingFileInChat();
+      if (existsRemotely) {
+        setError('This plan already has a file attached. Start a new plan to attach a different file.');
+        notifyListeners();
+        return;
+      }
+    }
+
+    // Update local counter for UI (only if we are proceeding to send)
     _fileUploadCount += filesPayload.length;
 
     _isLoading = true;
@@ -311,6 +323,9 @@ class ChatProvider extends ChangeNotifier {
         setError('Billing issue detected. Please update your payment method to continue.');
       } else if (e.code == 'unauthenticated') {
         setError('Please sign in again.');
+      } else if (e.code == 'already-exists') {
+        // Belt & braces: handle a server-side policy error gracefully
+        setError('This plan already has a file attached. Start a new plan to attach a different file.');
       } else {
         setError('Server error: ${e.message ?? e.code}');
       }

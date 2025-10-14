@@ -354,6 +354,16 @@ class _UploadScreenState extends State<UploadScreen>
       }
     }
 
+    // Enforce local single-file selection before sending (clear message, no silent trimming)
+    if (filesToSend.length > 1) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Only one file per plan is allowed. Please keep a single file before sending.'),
+        ),
+      );
+      return;
+    }
+
     final String initialMessage = _integratedMessageController.text.trim();
     if (initialMessage.isNotEmpty) {
       combinedMessage += hasContent ? "\n\n--- Initial Query ---" : "--- Initial Query ---";
@@ -444,13 +454,12 @@ class _UploadScreenState extends State<UploadScreen>
                 onTap: chatProvider.isLoading
                     ? null
                     : () async {
-                        // MODIFIED: enforce one file per chat
-                        await chatProvider.pickFileWithSingleFilePolicy(context);
-                        setState(() {
-                          if (chatProvider.uploadedFileName != null &&
-                              chatProvider.uploadedFileBytes != null) {
-                            section.uploadedFileName = chatProvider.uploadedFileName;
-                            section.uploadedFileBytes = chatProvider.uploadedFileBytes;
+                        // 👉 Pick without enforcing the "one file per chat" policy here.
+                        final picked = await chatProvider.pickFileForSection();
+                        if (picked != null) {
+                          setState(() {
+                            section.uploadedFileName = picked['fileName'] as String;
+                            section.uploadedFileBytes = picked['fileBytes'] as Uint8List;
 
                             _tabController.animateTo(index);
 
@@ -461,13 +470,10 @@ class _UploadScreenState extends State<UploadScreen>
                             if (fileExtension == 'pdf') {
                               _getPdfViewerControllerForIndex(index)?.jumpToPage(1);
                             }
-                          } else {
-                            section.uploadedFileName = null;
-                            section.uploadedFileBytes = null;
-                            _getPdfViewerControllerForIndex(index)?.jumpToPage(1);
-                          }
-                        });
-                        _saveCurrentDraft();
+                          });
+                          _saveCurrentDraft();
+                        }
+                        // If the user cancelled, do nothing (preserve current section state).
                       },
                 child: Opacity(
                   opacity: chatProvider.isLoading ? 0.5 : 1.0,
