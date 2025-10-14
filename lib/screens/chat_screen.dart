@@ -101,7 +101,11 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
-  void _dismissKeyboard() => FocusScope.of(context).unfocus();
+  void _dismissKeyboard() {
+    // Stronger unfocus to defeat focus restoration across routes/tabs
+    FocusScope.of(context).unfocus();
+    FocusManager.instance.primaryFocus?.unfocus();
+  }
 
   // ----- create / rename / delete helpers with global loader -----
 
@@ -276,7 +280,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
     return Scaffold(
       backgroundColor: _bg,
-      resizeToAvoidBottomInset: true,
+      // 🔧 Prevent layout jumps when keyboard shows/hides
+      resizeToAvoidBottomInset: false,
       appBar: AppBar(
         backgroundColor: _bg,
         elevation: 0,
@@ -284,6 +289,8 @@ class _ChatScreenState extends State<ChatScreen> {
           builder: (ctx) => IconButton(
             icon: const Icon(Icons.menu_rounded, color: _text, size: 28),
             onPressed: () {
+              // Hard-unfocus before opening the drawer to stop focus restoration
+              FocusManager.instance.primaryFocus?.unfocus();
               FocusScope.of(ctx).unfocus();
               WidgetsBinding.instance.addPostFrameCallback((_) {
                 Scaffold.of(ctx).openDrawer();
@@ -367,8 +374,12 @@ class _ChatScreenState extends State<ChatScreen> {
         },
       ),
 
-      onDrawerChanged: (isOpen) {
-        if (isOpen) _dismissKeyboard();
+      // 🔧 Clear focus both on open and on close, plus a post-frame nudge
+      onDrawerChanged: (_) {
+        _dismissKeyboard();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          FocusManager.instance.primaryFocus?.unfocus();
+        });
       },
 
       body: GestureDetector(

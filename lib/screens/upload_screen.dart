@@ -165,7 +165,11 @@ class _UploadScreenState extends State<UploadScreen>
     super.dispose();
   }
 
-  void _dismissKeyboard() => FocusScope.of(context).unfocus();
+  // ⬇️ Stronger unfocus to defeat framework focus restoration
+  void _dismissKeyboard() {
+    FocusScope.of(context).unfocus();
+    FocusManager.instance.primaryFocus?.unfocus();
+  }
 
   PdfViewerController? _getPdfViewerControllerForIndex(int index) {
     if (index == 0) return _pdfViewerController0;
@@ -610,8 +614,12 @@ class _UploadScreenState extends State<UploadScreen>
           builder: (ctx) => IconButton(
             icon: const Icon(Icons.menu_rounded, color: _text, size: 28),
             onPressed: () {
+              // Hard-unfocus before opening the drawer to stop focus restoration
               FocusScope.of(ctx).unfocus();
+              FocusManager.instance.primaryFocus?.unfocus();
               WidgetsBinding.instance.addPostFrameCallback((_) {
+                // Nudge once more after the frame, then open
+                FocusManager.instance.primaryFocus?.unfocus();
                 Scaffold.of(ctx).openDrawer();
               });
             },
@@ -673,10 +681,12 @@ class _UploadScreenState extends State<UploadScreen>
           await context.read<ChatProvider>().newChat();
         },
       ),
-      onDrawerChanged: (isOpen) {
-        if (isOpen) {
-          FocusScope.of(context).unfocus();
-        }
+      // 🔧 Clear focus both on open and on close, plus a post-frame nudge
+      onDrawerChanged: (_) {
+        _dismissKeyboard();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          FocusManager.instance.primaryFocus?.unfocus();
+        });
       },
       // IMPORTANT: remove onPanDown; only dismiss keyboard on empty-area taps
       body: GestureDetector(
