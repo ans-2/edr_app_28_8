@@ -915,7 +915,7 @@ class _FilePreviewForSection extends StatelessWidget {
               ),
               const SizedBox(height: 6),
               Text(
-                'Upload PDF, JPG, or PNG for preview.',
+                'Upload PDF for preview.',
                 style: TextStyle(color: _textMuted.withOpacity(0.8), fontSize: 12),
                 textAlign: TextAlign.center,
               ),

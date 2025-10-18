@@ -57,3 +57,7 @@ flutter:
   assets:
     - assets/splash/app_icon.png
     - assets/splash/splash.png
+    - assets/images/upload_screen.png
+    - assets/images/chat_screen.png
+    - assets/images/calculator_screen.png
+    - assets/images/usage_screen.png
