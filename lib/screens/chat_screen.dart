@@ -281,7 +281,7 @@ class _ChatScreenState extends State<ChatScreen> {
     return Scaffold(
       backgroundColor: _bg,
       // 🔧 Prevent layout jumps when keyboard shows/hides
-      resizeToAvoidBottomInset: false,
+      resizeToAvoidBottomInset: true,
       appBar: AppBar(
         backgroundColor: _bg,
         elevation: 0,

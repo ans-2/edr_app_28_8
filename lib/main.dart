@@ -16,7 +16,7 @@ import 'firebase_options.dart';
 Future<void> main() async {
   // Preserve the native splash until we decide to remove it (in AuthGate).
   final widgetsBinding = WidgetsFlutterBinding.ensureInitialized();
-  FlutterNativeSplash.preserve(widgetsBinding: widgetsBinding);
+  FlutterNativeSplash.remove(); // ← add this
 
   // Always show the system bars and allow content under a transparent status bar.
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);

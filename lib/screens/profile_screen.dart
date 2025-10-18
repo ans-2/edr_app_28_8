@@ -4,11 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:purchases_flutter/purchases_flutter.dart';
-import 'package:flutter/services.dart'; // ← NEW: for PlatformException
+import 'package:flutter/services.dart'; // PlatformException + Clipboard
 import 'dart:io' show Platform;
 import 'package:url_launcher/url_launcher.dart';
 import 'package:concrete_plans/providers/auth_provider.dart' as app_auth; // avoid clash with firebase's AuthProvider
-import 'package:concrete_plans/ui/ui_loading.dart'; // ← ADDED: global loading helper
+import 'package:concrete_plans/ui/ui_loading.dart'; // global loading helper
 
 /* ---------- Shared style (aligned with Usage/Upload/Chat) ---------- */
 const Color kBg = Colors.black;                 // same as Upload/Chat _bg
@@ -69,7 +69,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
-  // ↓↓↓ NEW: friendly dialog for explanations
+  // ↓↓↓ friendly dialog for explanations (with top inset spacing)
   Future<void> _showInfoDialog({
     required String title,
     required String message,
@@ -79,12 +79,21 @@ class _ProfileScreenState extends State<ProfileScreen> {
     return showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
+        insetPadding: EdgeInsets.fromLTRB(
+          16,
+          MediaQuery.maybeOf(ctx)?.viewInsets.top ??
+              (MediaQuery.of(ctx).padding.top + 12),
+          16,
+          16,
+        ),
         backgroundColor: kCard,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(kRadius)),
         title: Text(title, style: const TextStyle(color: kText, fontWeight: FontWeight.w800)),
-        content: Text(
-          message,
-          style: const TextStyle(color: kTextMuted, height: 1.3),
+        content: SingleChildScrollView(
+          child: Text(
+            message,
+            style: const TextStyle(color: kTextMuted, height: 1.35),
+          ),
         ),
         actions: [
           if (showManageButton)
@@ -104,7 +113,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  // ↓↓↓ NEW: map RC errors to friendly copy
+  // Map RC errors to friendly copy
   String _friendlyRestoreMessage(PlatformException e) {
     final code = PurchasesErrorHelper.getErrorCode(e);
     switch (code) {
@@ -118,14 +127,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
       case PurchasesErrorCode.storeProblemError:
         return 'The store is temporarily unavailable. Please try again in a moment.';
       default:
-        // Fall back to the SDK message if we have nothing better
         return e.message ?? 'Something went wrong while restoring purchases.';
     }
   }
 
   Future<void> _restorePurchases(BuildContext context) async {
     try {
-      // Show global loader during the store/Network work.
       await UiLoading.wrap(() async {
         await Purchases.restorePurchases();
         await Purchases.syncPurchases();
@@ -137,7 +144,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         title: 'Purchases Restored',
         message:
             'We restored any subscriptions available for this Apple/Google account on this login. '
-            'If you expected a subscription but do not see it, it may be linked to a different account. ',
+            'If you expected a subscription but do not see it, it may be linked to a different account.',
         showManageButton: true,
       );
     } on PlatformException catch (e) {
@@ -157,6 +164,241 @@ class _ProfileScreenState extends State<ProfileScreen> {
         message: 'Something went wrong. Please try again.\n\nDetails: $e',
       );
     }
+  }
+
+  // ===== NEW: Support sheet (no app launching) =====
+  Future<void> _showSupportSheet() async {
+    if (!mounted) return;
+    const supportEmail = 'admin@concretplans.com';
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      barrierColor: Colors.black54,
+      builder: (ctx) {
+        final topGap = MediaQuery.of(ctx).padding.top + 12;
+        final bottom = MediaQuery.of(ctx).viewPadding.bottom;
+        return Padding(
+          padding: EdgeInsets.only(top: topGap),
+          child: ClipRRect(
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
+            child: Material(
+              color: kCard,
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(16, 10, 16, 12 + bottom),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Drag handle
+                      Container(
+                        width: 42,
+                        height: 4,
+                        margin: const EdgeInsets.only(bottom: 10),
+                        decoration: BoxDecoration(
+                          color: Colors.white24,
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                      ),
+                      Row(
+                        children: [
+                          const Expanded(
+                            child: Text(
+                              'Help & Support',
+                              style: TextStyle(
+                                color: kText,
+                                fontSize: 20,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 0.2,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Close',
+                            icon: const Icon(Icons.close_rounded, color: Colors.white70),
+                            onPressed: () => Navigator.of(ctx).maybePop(),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF171717),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: kBorder, width: 1),
+                          boxShadow: [
+                            BoxShadow(
+                              color: const Color(0xFF000000).withOpacity(0.35),
+                              blurRadius: 10,
+                              offset: const Offset(0, 6),
+                            ),
+                          ],
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'For any issues or questions, email us:',
+                              style: TextStyle(color: kTextMuted, height: 1.35),
+                            ),
+                            const SizedBox(height: 10),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withOpacity(0.04),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: Colors.white.withOpacity(0.18)),
+                              ),
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.alternate_email_rounded,
+                                      color: Colors.white70, size: 18),
+                                  const SizedBox(width: 8),
+                                  const Expanded(
+                                    child: SelectableText(
+                                      'admin@concretplans.com',
+                                      style: TextStyle(
+                                        color: kText,
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                  TextButton.icon(
+                                    onPressed: () async {
+                                      await Clipboard.setData(
+                                        const ClipboardData(text: supportEmail),
+                                      );
+                                    },
+                                    icon: const Icon(Icons.copy_rounded, size: 16, color: Colors.white),
+                                    label: const Text('Copy',
+                                        style: TextStyle(color: Colors.white)),
+                                    style: TextButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  // ===== Legal/About sheet (top gap so it’s not cramped) =====
+  Future<void> _showLegalSheet({
+    required String title,
+    required String body,
+  }) async {
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      barrierColor: Colors.black54,
+      builder: (ctx) {
+        final topGap = MediaQuery.of(ctx).padding.top + 62; // space under status bar
+        final bottom = MediaQuery.of(ctx).viewPadding.bottom;
+
+        return Padding(
+          padding: EdgeInsets.only(top: topGap),
+          child: ClipRRect(
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
+            child: Material(
+              color: kCard,
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(16, 10, 16, 12 + bottom),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Drag handle
+                      Container(
+                        width: 42,
+                        height: 4,
+                        margin: const EdgeInsets.only(bottom: 10),
+                        decoration: BoxDecoration(
+                          color: Colors.white24,
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                      ),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              title,
+                              style: const TextStyle(
+                                color: kText,
+                                fontSize: 20,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 0.2,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Close',
+                            icon: const Icon(Icons.close_rounded, color: Colors.white70),
+                            onPressed: () => Navigator.of(ctx).maybePop(),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Expanded(
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF171717),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: kBorder, width: 1),
+                            boxShadow: [
+                              BoxShadow(
+                                color: const Color(0xFF000000).withOpacity(0.35),
+                                blurRadius: 10,
+                                offset: const Offset(0, 6),
+                              ),
+                            ],
+                          ),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(12),
+                            child: Scrollbar(
+                              thumbVisibility: true,
+                              child: SingleChildScrollView(
+                                padding: const EdgeInsets.fromLTRB(14, 14, 14, 18),
+                                child: SelectableText(
+                                  body,
+                                  style: const TextStyle(
+                                    color: kTextMuted,
+                                    height: 1.35,
+                                    fontSize: 14,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
   }
 
   @override
@@ -219,9 +461,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     _SettingsTile(
                       icon: Icons.restore,
                       title: 'Restore Purchases',
-                      onTap: () => _restorePurchases(context), // ← now shows global loader
+                      onTap: () => _restorePurchases(context),
                     ),
-                    const _Separator(),
                   ],
                 ),
 
@@ -233,25 +474,34 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     _SettingsTile(
                       icon: Icons.privacy_tip_outlined,
                       title: 'Privacy Policy',
-                      onTap: () => _toast('Open Privacy Policy'),
+                      onTap: () => _showLegalSheet(
+                        title: 'Privacy Policy',
+                        body: _privacyText,
+                      ),
                     ),
                     const _Separator(),
                     _SettingsTile(
                       icon: Icons.gavel_outlined,
                       title: 'Terms of Service',
-                      onTap: () => _toast('Open Terms of Service'),
+                      onTap: () => _showLegalSheet(
+                        title: 'Terms of Service',
+                        body: _termsText,
+                      ),
                     ),
                     const _Separator(),
                     _SettingsTile(
-                      icon: Icons.info_outline,
+                      icon: Icons.info_outline_rounded,
                       title: 'About This App',
-                      onTap: () => _toast('Show App Info'),
+                      onTap: () => _showLegalSheet(
+                        title: 'About This App',
+                        body: _aboutText,
+                      ),
                     ),
                   ],
                 ),
 
                 const SizedBox(height: 28),
-                _HelpCard(onTap: () => _toast('Navigate to Help Center')),
+                _HelpCard(onTap: _showSupportSheet), // ← now opens in-app support sheet
                 const SizedBox(height: 28),
 
                 Center(
@@ -296,6 +546,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
       context: context,
       builder: (ctx) {
         return AlertDialog(
+          insetPadding: EdgeInsets.fromLTRB(
+            16,
+            MediaQuery.of(ctx).padding.top + 12,
+            16,
+            16,
+          ),
           backgroundColor: kCard,
           shape:
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(kRadius)),
@@ -304,10 +560,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Email: ${user?.email ?? 'N/A'}',
+              Text('Email: ${user?.email ?? "N/A"}',
                   style: const TextStyle(color: kTextMuted)),
               const SizedBox(height: 8),
-              Text('Name: ${user?.displayName ?? 'N/A'}',
+              Text('Name: ${user?.displayName ?? "N/A"}',
                   style: const TextStyle(color: kTextMuted)),
             ],
           ),
@@ -334,12 +590,16 @@ class _WelcomeCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: const Color(0xFF1F1F1F),
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF1C1C1C), Color(0xFF151515)],
+        ),
         borderRadius: BorderRadius.circular(kRadius),
         border: Border.all(color: kBorder, width: 1),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF000000).withValues(alpha: 0.45),
+            color: const Color(0xFF000000).withOpacity(0.45),
             blurRadius: 12,
             offset: const Offset(0, 6),
           ),
@@ -347,7 +607,18 @@ class _WelcomeCard extends StatelessWidget {
       ),
       child: Row(
         children: [
-          const SizedBox(width: 2),
+          Container(
+            width: 46,
+            height: 46,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.06),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: Colors.white.withOpacity(0.9)),
+            ),
+            child: const Icon(Icons.person, color: Colors.white, size: 24),
+          ),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -367,8 +638,6 @@ class _WelcomeCard extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(width: 12),
-          const Text('👏', style: TextStyle(fontSize: 38)),
         ],
       ),
     );
@@ -406,7 +675,7 @@ class _CardBlock extends StatelessWidget {
         border: Border.all(color: kBorder, width: 1),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF000000).withValues(alpha: 0.35),
+            color: const Color(0xFF000000).withOpacity(0.35),
             blurRadius: 10,
             offset: const Offset(0, 5),
           ),
@@ -490,7 +759,7 @@ class _HelpCard extends StatelessWidget {
           border: Border.all(color: kBorder, width: 1),
           boxShadow: [
             BoxShadow(
-              color: const Color(0xFF000000).withValues(alpha: 0.35),
+              color: const Color(0xFF000000).withOpacity(0.35),
               blurRadius: 10,
               offset: const Offset(0, 5),
             ),
@@ -512,8 +781,8 @@ class _HelpCard extends StatelessWidget {
                     ),
                   ),
                   SizedBox(height: 6),
-                  Text('Let us help you out!',
-                      style: TextStyle(color: kTextMuted, fontSize: 16)),
+                  Text('Email our team: admin@concretplans.com',
+                      style: TextStyle(color: kTextMuted, fontSize: 14)),
                 ],
               ),
             ),
@@ -525,3 +794,105 @@ class _HelpCard extends StatelessWidget {
     );
   }
 }
+
+/* ---------- Embedded Content (Privacy / Terms / About) ---------- */
+
+const String _aboutText = '''
+Concrete Plans helps you analyze engineering PDFs, ask questions, and generate insights. You can upload supported files, add context, and chat to get guidance. The app offers free and paid plans with usage limits visible in the Usage screen.
+
+Key features:
+• Upload one file per plan (PDF) for preview and analysis.
+• Ask questions with in-context guidance (relevant/slab pages).
+• Track messages/uploads and choose a plan that fits.
+• Manage subscriptions on the App Store.
+
+Purchases are handled by Apple. We do not store your full payment information. If you have questions or need help, contact us at admin@concretplans.com.
+''';
+
+const String _privacyText = '''
+This Privacy Policy explains how Concrete Plans collects, uses, and protects information when you use our mobile application and related services.
+
+Information We Collect
+• Account Information: Email address, display name, and user ID when you sign in (e.g., Sign in with Apple).
+• Usage Data: Counts of messages and uploads, plan type (Free/Plus/Pro), and timestamps to enforce fair usage and display usage stats.
+• Purchase Data: Subscription status and entitlements from Appleand our subscription provider. We do not receive your full payment details.
+• Files You Upload: PDFs and images you upload for analysis. These may be processed to extract content to answer your questions.
+• Device & Diagnostics: Basic technical logs and diagnostics to improve reliability and performance.
+
+How We Use Information
+• Provide the App’s core functionality (uploads, chat analysis, previews).
+• Enforce usage limits and show your current usage and plan status.
+• Process subscriptions and entitlements via Apple.
+• Improve the App, troubleshoot issues, and protect against abuse.
+• Communicate important updates (e.g., billing issues or feature changes).
+
+Data Retention
+• Account and usage records are retained while your account remains active.
+• Uploaded files may be stored for the duration of a chat/session and for quality assurance or feature continuity; you can delete a plan to remove associated content.
+• We may retain minimal records as required by law, security, and accounting.
+
+Sharing of Information
+• Service Providers: We use trusted services under appropriate safeguards.
+• Legal: We may disclose information to comply with law, protect rights, or respond to lawful requests.
+• We do not sell personal data.
+
+Your Choices & Rights
+• Access/Correction/Deletion: Access or update your account details in the App. For deletion or data export, email admin@concretplans.com.
+• Permissions: You can revoke file permissions at the device level at any time.
+
+Children’s Privacy
+• The App is not intended for children under 13 (or the minimum age in your jurisdiction).
+
+Security
+• We use technical and organizational measures to protect data, but no method is 100% secure.
+
+Changes
+• We may update this policy and will post the new effective date.
+
+Contact
+• admin@concretplans.com
+''';
+
+const String _termsText = '''
+These Terms of Service govern your use of Concrete Plans. By using the App, you agree to these Terms.
+
+1. Use of the App
+• You must have the legal capacity to enter into these Terms and comply with applicable laws.
+• Do not use the App for illegal, harmful, or infringing purposes, or attempt to disrupt our services.
+
+2. Account & Access
+• You are responsible for activity under your account and for keeping sign-in credentials secure.
+• We may suspend or terminate access for misuse, fraud, or violations of these Terms.
+
+3. Content You Provide
+• You are responsible for content you upload and must have all necessary rights.
+• You grant us a limited license to process your content to operate and improve the App. We do not claim ownership of your content.
+
+4. Subscriptions, Billing, Refunds
+• Paid plans are billed through Apple’s App Store. Subscriptions auto-renew until canceled in your store settings. Deleting the App does not cancel a subscription. Refunds are handled by Appleper their policies.
+
+5. Usage Limits
+• Plans include message/upload limits shown in the Usage screen. We may enforce fair-use limits.
+
+6. Intellectual Property
+• The App (excluding your uploads) is owned by us or our licensors. You receive a revocable, non-exclusive, non-transferable license to use the App.
+
+7. AI Output & No Professional Advice
+• AI-generated content may be incorrect or incomplete and is not professional advice. Verify critical outputs independently.
+
+8. Disclaimers; Limitation of Liability
+• The App is provided "AS IS". To the maximum extent permitted by law, we are not liable for indirect, incidental, special, consequential, or punitive damages.
+• Our total liability is limited to fees you paid to us (if any) in the 12 months preceding the claim.
+
+9. Termination
+• You may stop using the App at any time. We may suspend or terminate access for violations or where required by law/security.
+
+10. Changes
+• We may update these Terms and will post the new effective date.
+
+11. Governing Law
+• Governed by the laws applicable in your place of residence to the extent permitted by consumer-protection rules.
+
+12. Contact
+• admin@concretplans.com
+''';
