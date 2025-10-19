@@ -115,7 +115,8 @@ class _LoginScreenState extends State<LoginScreen> {
                               style: TextStyle(color: Colors.white70, height: 1.35),
                             ),
                             const SizedBox(height: 10),
-                            Container(
+                            Container
+                            (
                               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                               decoration: BoxDecoration(
                                 color: Colors.white.withOpacity(0.04),
@@ -124,8 +125,6 @@ class _LoginScreenState extends State<LoginScreen> {
                               ),
                               child: Row(
                                 children: [
-                                  const Icon(Icons.alternate_email_rounded,
-                                      color: Colors.white70, size: 18),
                                   const SizedBox(width: 8),
                                   const Expanded(
                                     child: SelectableText(
@@ -137,17 +136,8 @@ class _LoginScreenState extends State<LoginScreen> {
                                       ),
                                     ),
                                   ),
-                                  TextButton.icon(
-                                    onPressed: () async {
-                                      await Clipboard.setData(const ClipboardData(text: email));
-                                      if (mounted) _toast('Email copied');
-                                    },
-                                    icon: const Icon(Icons.copy_rounded, size: 16, color: Colors.white),
-                                    label: const Text('Copy', style: TextStyle(color: Colors.white)),
-                                    style: TextButton.styleFrom(
-                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                                    ),
-                                  ),
+                                  // 👇 Replaces the old TextButton.icon
+                                  const _CopyEmailButton(textToCopy: email),
                                 ],
                               ),
                             ),
@@ -599,6 +589,69 @@ class _CircleGlyph extends StatelessWidget {
         border: Border.all(color: Colors.white24, width: 1),
       ),
       child: child,
+    );
+  }
+}
+
+// ===== “✓ Copied” micro-interaction button =====
+class _CopyEmailButton extends StatefulWidget {
+  const _CopyEmailButton({required this.textToCopy});
+  final String textToCopy;
+
+  @override
+  State<_CopyEmailButton> createState() => _CopyEmailButtonState();
+}
+
+class _CopyEmailButtonState extends State<_CopyEmailButton> {
+  bool _copied = false;
+
+  Future<void> _handleCopy() async {
+    await Clipboard.setData(ClipboardData(text: widget.textToCopy));
+    if (!mounted) return;
+    setState(() => _copied = true);
+    await Future.delayed(const Duration(milliseconds: 950));
+    if (!mounted) return;
+    setState(() => _copied = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 180),
+      curve: Curves.easeOutCubic,
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 180),
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeInCubic,
+        child: _copied
+            ? Container(
+                key: const ValueKey('copied-pill'),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.check_rounded, size: 16, color: Colors.white70),
+                    SizedBox(width: 6),
+                    Text(
+                      'Copied',
+                      style: TextStyle(
+                        color: Colors.white70,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            : TextButton.icon(
+                key: const ValueKey('copy-button'),
+                onPressed: _handleCopy,
+                icon: const Icon(Icons.copy_rounded, size: 16, color: Colors.white),
+                label: const Text('Copy', style: TextStyle(color: Colors.white)),
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                ),
+              ),
+      ),
     );
   }
 }

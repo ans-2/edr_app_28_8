@@ -107,6 +107,34 @@ class _UploadScreenState extends State<UploadScreen>
     _draftDebounce = Timer(const Duration(milliseconds: 250), _saveCurrentDraft);
   }
 
+  // ========= Minimal validation UI (like Calculator) =========
+  final Map<TextEditingController, String?> _errors = {};
+  void _setError(TextEditingController c, String? msg) {
+    if (_errors[c] != msg) setState(() => _errors[c] = msg);
+  }
+
+  void _markRequiredIfEmpty(TextEditingController c) {
+    if (c.text.trim().isEmpty) {
+      _setError(c, 'Required');
+    } else {
+      _setError(c, null);
+    }
+  }
+
+  void _clearErrorsForSection(_DocumentSection s) {
+    _setError(s.relevantDocController, null);
+    _setError(s.slabPgsController, null);
+    _setError(s.additionalCommentsController, null);
+  }
+
+  void _showFixSnack() {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(content: Text('Please fill all the parameters')),
+      );
+  }
+
   @override
   void initState() {
     super.initState();
@@ -295,7 +323,7 @@ class _UploadScreenState extends State<UploadScreen>
   void _sendDocumentContext(ChatProvider chatProvider) async {
     if (chatProvider.isLoading) return;
 
-    // Validation logic remains the same
+    // Validation logic remains the same — only UI feedback added.
     for (int i = 0; i < _documentSections.length; i++) {
       final s = _documentSections[i];
       final hasFile = s.uploadedFileName != null && s.uploadedFileBytes != null;
@@ -306,16 +334,20 @@ class _UploadScreenState extends State<UploadScreen>
         final add = s.additionalCommentsController.text.trim();
 
         if (rel.isEmpty || slab.isEmpty || add.isEmpty) {
+          // Mark empties like calculator: red underline + "Required"
+          _markRequiredIfEmpty(s.relevantDocController);
+          _markRequiredIfEmpty(s.slabPgsController);
+          _markRequiredIfEmpty(s.additionalCommentsController);
+
           _tabController.animateTo(i);
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text(
-                'Please fill all three text fields for the uploaded document.',
-              ),
-            ),
-          );
+          _showFixSnack(); // exact message per your request
           return;
+        } else {
+          _clearErrorsForSection(s);
         }
+      } else {
+        // If no file in this section, clear any lingering errors
+        _clearErrorsForSection(s);
       }
     }
 
@@ -426,33 +458,37 @@ class _UploadScreenState extends State<UploadScreen>
           ),
           child: Row(
             children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _buildStyledTextField(
-                      controller: section.relevantDocController,
-                      hintText: 'Relevant pages:',
-                      minLines: 1,
-                      maxLines: 1,
-                    ),
-                    const Divider(color: Colors.white24, height: 30, thickness: 1),
-                    _buildStyledTextField(
-                      controller: section.slabPgsController,
-                      hintText: 'Slab pages:',
-                      minLines: 1,
-                      maxLines: 1,
-                    ),
-                    const Divider(color: Colors.white24, height: 30, thickness: 1),
-                    _buildStyledTextField(
-                      controller: section.additionalCommentsController,
-                      hintText: 'Additional comments:',
-                      minLines: 1,
-                      maxLines: 1,
-                    ),
-                  ],
-                ),
+          Expanded(
+            child: SingleChildScrollView(
+              physics: const BouncingScrollPhysics(),
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _buildStyledTextField(
+                    controller: section.relevantDocController,
+                    hintText: 'Relevant pages:',
+                    minLines: 1,
+                    maxLines: 1,
+                  ),
+                  const Divider(color: Colors.white24, height: 30, thickness: 1),
+                  _buildStyledTextField(
+                    controller: section.slabPgsController,
+                    hintText: 'Slab pages:',
+                    minLines: 1,
+                    maxLines: 1,
+                  ),
+                  const Divider(color: Colors.white24, height: 30, thickness: 1),
+                  _buildStyledTextField(
+                    controller: section.additionalCommentsController,
+                    hintText: 'Additional comments:',
+                    minLines: 1,
+                    maxLines: 1,
+                  ),
+                ],
               ),
+            ),
+          ),
               const SizedBox(width: 12),
               GestureDetector(
                 onTap: chatProvider.isLoading
@@ -519,6 +555,7 @@ class _UploadScreenState extends State<UploadScreen>
                                       section.uploadedFileName = null;
                                       section.uploadedFileBytes = null;
                                       _getPdfViewerControllerForIndex(index)?.jumpToPage(1);
+                                      _clearErrorsForSection(section);
                                     });
                                     _saveCurrentDraft();
                                   },
@@ -559,10 +596,18 @@ class _UploadScreenState extends State<UploadScreen>
     int minLines = 1,
     int? maxLines,
   }) {
+    final String? err = _errors[controller];
+
     return TextField(
       controller: controller,
       style: const TextStyle(color: _text, fontSize: 14),
-      onChanged: (_) => _onFieldChangedDebounced(), // debounced draft save
+      onChanged: (_) {
+        _onFieldChangedDebounced(); // debounced draft save
+        // allow clearing the error as soon as user types something
+        if (err != null && controller.text.trim().isNotEmpty) {
+          _setError(controller, null);
+        }
+      },
       onTapOutside: (_) => _dismissKeyboard(),
       autocorrect: false,
       enableSuggestions: false,
@@ -580,6 +625,18 @@ class _UploadScreenState extends State<UploadScreen>
       ).copyWith(
         hintText: hintText,
         hintStyle: const TextStyle(color: _textMuted),
+        enabledBorder: err == null
+            ? InputBorder.none
+            : const UnderlineInputBorder(
+                borderSide: BorderSide(color: _errorRed, width: 1.5),
+              ),
+        focusedBorder: err == null
+            ? InputBorder.none
+            : const UnderlineInputBorder(
+                borderSide: BorderSide(color: _errorRed, width: 1.5),
+              ),
+        errorText: err,
+        errorStyle: const TextStyle(color: _errorRed, fontSize: 11, height: 1.0),
       ),
     );
   }
@@ -730,9 +787,7 @@ class _UploadScreenState extends State<UploadScreen>
                     ),
                     // 👇 MODIFIED ROW/PADDING START: Adjusts Send button alignment
                     Padding(
-                      // Uses negative right padding to pull the button slightly left, 
-                      // aligning it better with the main container margin.
-                      padding: const EdgeInsets.only(right: 10.0), 
+                      padding: const EdgeInsets.only(right: 10.0),
                       child: Row(
                         children: [
                           const Spacer(),

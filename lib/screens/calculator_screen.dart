@@ -55,10 +55,8 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
     }
   }
 
-  String _fix(num n, [int d = 2]) =>
-      n.isFinite ? n.toStringAsFixed(d) : '—';
-  double _d(TextEditingController c) =>
-      double.tryParse(c.text.trim()) ?? 0.0;
+  String _fix(num n, [int d = 2]) => n.isFinite ? n.toStringAsFixed(d) : '—';
+  double _d(TextEditingController c) => double.tryParse(c.text.trim()) ?? 0.0;
   int _i(TextEditingController c) => int.tryParse(c.text.trim()) ?? 0;
 
   // ========= Validation =========
@@ -303,7 +301,6 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
   Widget _buildResultPanel(double baseVolumeM3) {
     final volWithWaste = baseVolumeM3 * (1.0 + _wastePct);
 
-    final ft3 = volWithWaste * 35.314666721;
     final yd3 = volWithWaste * 1.3079506193;
     final kg = volWithWaste * _densityKgPerM3;
     final lb = kg * 2.20462262185;
@@ -319,18 +316,13 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
     Future<void> _copy() async {
       final text = StringBuffer()
         ..writeln('Volume (incl. waste ${_fix(_wastePct * 100, 0)}%):')
-        ..writeln('• ${_fix(ft3, 2)} ft³')
         ..writeln('• ${_fix(yd3, 2)} yd³')
         ..writeln('• ${_fix(volWithWaste, 2)} m³')
         ..writeln('Density: ${_fix(_densityKgPerM3, 0)} kg/m³')
         ..writeln('Weight: ${_fix(lb, 2)} lb / ${_fix(kg, 2)} kg')
         ..writeln('Bags: ${_fix(bag60, 0)} (60-lb), ${_fix(bag80, 0)} (80-lb)');
       await Clipboard.setData(ClipboardData(text: text.toString()));
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(const SnackBar(content: Text('Result copied')));
-      }
+      // (No SnackBar — the button switches to "✓ Copied" briefly.)
     }
 
     Widget _cell(String label, String value, {bool bold = true}) {
@@ -380,28 +372,14 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                 style: TextStyle(
                     color: _text, fontWeight: FontWeight.w800, fontSize: 16)),
             const Spacer(),
-            TextButton(
-              onPressed: _copy,
-              style: TextButton.styleFrom(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                backgroundColor: Colors.white.withOpacity(0.08),
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(999),
-                    side: const BorderSide(color: Colors.white24)),
-              ),
-              child: const Text('Copy'),
-            ),
+            _CopyPillButton(onPressed: _copy),
           ],
         ),
         const SizedBox(height: 8),
 
-        _line(TextSpan(children: [
-          const TextSpan(
-              text: 'Volume (incl. waste): ',
-              style: TextStyle(color: _text, fontSize: 16)),
-        ])),
+        _line(const TextSpan(
+            text: 'Volume (incl. waste): ',
+            style: TextStyle(color: _text, fontSize: 16))),
         const SizedBox(height: 2),
         _line(_green('${_fix(yd3, 2)} cubic yards')),
         const SizedBox(height: 2),
@@ -622,71 +600,117 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
   Widget build(BuildContext context) {
     final topOptions = Container(
       width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         color: _card,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: _border, width: 1),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Colors.white.withOpacity(0.20), width: 1),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.40),
+            blurRadius: 20,
+            offset: const Offset(0, 10),
+          ),
+        ],
       ),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Waste slider
+          const Text(
+            'Calculator Options',
+            style: TextStyle(
+              color: _text,
+              fontSize: 20,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.4,
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          // Density row
           Row(
             children: [
-              const Text('Options',
-                  style: TextStyle(
-                      color: _text, fontWeight: FontWeight.w800, fontSize: 16)),
-              const Spacer(),
-              // density button
+              Expanded(
+                child: Text(
+                  'Premix Density: ${_fix(_densityKgPerM3, 0)} kg/m³',
+                  style: const TextStyle(
+                    color: _textMuted,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
               TextButton(
                 onPressed: _editDensityDialog,
                 style: TextButton.styleFrom(
+                  backgroundColor: Colors.white.withOpacity(0.08),
                   foregroundColor: Colors.white,
-                  backgroundColor: Colors.white.withOpacity(0.06),
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                   shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(999),
-                      side: const BorderSide(color: Colors.white24)),
+                    borderRadius: BorderRadius.circular(999),
+                    side: const BorderSide(color: Colors.white24),
+                  ),
                 ),
-                child: Text('Density: ${_fix(_densityKgPerM3, 0)} kg/m³'),
+                child: const Text(
+                  'Edit',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
               ),
             ],
           ),
-          const SizedBox(height: 6),
+
+          const SizedBox(height: 12),
+
+          // Waste slider
           Row(
             children: [
               const Text('Waste allowance',
                   style: TextStyle(color: _textMuted, fontSize: 12)),
               const SizedBox(width: 10),
               Expanded(
-                child: Slider(
-                  value: _wastePct,
-                  min: 0.0,
-                  max: 0.20,
-                  divisions: 20,
-                  label: '${(_wastePct * 100).round()}%',
-                  onChanged: (v) => setState(() => _wastePct = v),
+                child: SliderTheme(
+                  data: SliderTheme.of(context).copyWith(
+                    activeTrackColor: Colors.white,
+                    inactiveTrackColor: Colors.white24,
+                    thumbColor: Colors.white,
+                  ),
+                  child: Slider(
+                    value: _wastePct,
+                    min: 0.0,
+                    max: 0.20,
+                    divisions: 20,
+                    label: '${(_wastePct * 100).round()}%',
+                    onChanged: (v) => setState(() => _wastePct = v),
+                  ),
                 ),
               ),
               SizedBox(
                 width: 48,
-                child: Text('${_fix(_wastePct * 100, 0)}%',
-                    textAlign: TextAlign.right,
-                    style: const TextStyle(color: _text, fontSize: 12)),
+                child: Text(
+                  '${_fix(_wastePct * 100, 0)}%',
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(color: _text, fontSize: 12),
+                ),
               ),
             ],
           ),
-          const SizedBox(height: 4),
+
+          const SizedBox(height: 6),
+
+          // Round switch
           Row(
             children: [
               Switch(
                 value: _roundBagsUp,
                 onChanged: (v) => setState(() => _roundBagsUp = v),
+                activeColor: Colors.white,
               ),
               const SizedBox(width: 6),
-              const Text('Round bag counts up',
-                  style: TextStyle(color: _text, fontSize: 13)),
+              const Text(
+                'Round bag counts up',
+                style: TextStyle(color: _text, fontSize: 13),
+              ),
             ],
           ),
         ],
@@ -951,7 +975,7 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
         }
       },
       keyboardType:
-          TextInputType.numberWithOptions(decimal: decimals, signed: false),
+          const TextInputType.numberWithOptions(decimal: true, signed: false),
       style: const TextStyle(color: _text),
       decoration: InputDecoration(
         isDense: true,
@@ -1047,6 +1071,77 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
         const SizedBox(height: 6),
         _numberInput(controller, decimals: decimals),
       ],
+    );
+  }
+}
+
+/// “✓ Copied” micro-interaction pill button (matches Login/Profile style)
+class _CopyPillButton extends StatefulWidget {
+  const _CopyPillButton({required this.onPressed});
+  final Future<void> Function() onPressed;
+
+  @override
+  State<_CopyPillButton> createState() => _CopyPillButtonState();
+}
+
+class _CopyPillButtonState extends State<_CopyPillButton> {
+  bool _copied = false;
+
+  Future<void> _doCopy() async {
+    await widget.onPressed();
+    if (!mounted) return;
+    setState(() => _copied = true);
+    await Future.delayed(const Duration(milliseconds: 950));
+    if (!mounted) return;
+    setState(() => _copied = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 180),
+      curve: Curves.easeOutCubic,
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 180),
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeInCubic,
+        child: _copied
+            ? Container(
+                key: const ValueKey('copied-pill'),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.check_rounded, size: 16, color: Colors.white70),
+                    SizedBox(width: 6),
+                    Text(
+                      'Copied',
+                      style: TextStyle(
+                        color: Colors.white70,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            : TextButton(
+                key: const ValueKey('copy-button'),
+                onPressed: _doCopy,
+                style: TextButton.styleFrom(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  backgroundColor: Colors.white.withOpacity(0.08),
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(999),
+                    side: const BorderSide(color: Colors.white24),
+                  ),
+                ),
+                child: const Text('Copy',
+                    style: TextStyle(fontWeight: FontWeight.w700)),
+              ),
+      ),
     );
   }
 }

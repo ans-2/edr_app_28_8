@@ -119,7 +119,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     switch (code) {
       case PurchasesErrorCode.receiptAlreadyInUseError:
         return
-            'This Apple/Google account already has an active subscription linked to a different Account. '
+            'This Apple account already has an active subscription linked to a different Account. '
             'Sign into the original account to use it, or cancel it in the store and subscribe on this account after it expires.';
       case PurchasesErrorCode.purchaseCancelledError:
         return 'Restore cancelled. No changes were made.';
@@ -143,7 +143,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       await _showInfoDialog(
         title: 'Purchases Restored',
         message:
-            'We restored any subscriptions available for this Apple/Google account on this login. '
+            'We restored any subscriptions available for this Apple account on this login. '
             'If you expected a subscription but do not see it, it may be linked to a different account.',
         showManageButton: true,
       );
@@ -232,7 +232,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           border: Border.all(color: kBorder, width: 1),
                           boxShadow: [
                             BoxShadow(
-                              color: const Color(0xFF000000).withOpacity(0.35),
+                              color: const Color(0xFF000000).withValues(alpha: 0.35),
                               blurRadius: 10,
                               offset: const Offset(0, 6),
                             ),
@@ -249,16 +249,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                               decoration: BoxDecoration(
-                                color: Colors.white.withOpacity(0.04),
+                                color: Colors.white.withValues(alpha: 0.04),
                                 borderRadius: BorderRadius.circular(10),
-                                border: Border.all(color: Colors.white.withOpacity(0.18)),
+                                border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
                               ),
                               child: Row(
-                                children: [
-                                  const Icon(Icons.alternate_email_rounded,
-                                      color: Colors.white70, size: 18),
-                                  const SizedBox(width: 8),
-                                  const Expanded(
+                                children: const [
+                                  SizedBox(width: 8),
+                                  Expanded(
                                     child: SelectableText(
                                       'admin@concretplans.com',
                                       style: TextStyle(
@@ -268,19 +266,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                       ),
                                     ),
                                   ),
-                                  TextButton.icon(
-                                    onPressed: () async {
-                                      await Clipboard.setData(
-                                        const ClipboardData(text: supportEmail),
-                                      );
-                                    },
-                                    icon: const Icon(Icons.copy_rounded, size: 16, color: Colors.white),
-                                    label: const Text('Copy',
-                                        style: TextStyle(color: Colors.white)),
-                                    style: TextButton.styleFrom(
-                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                                    ),
-                                  ),
+                                  _CopyEmailButton(textToCopy: supportEmail),
                                 ],
                               ),
                             ),
@@ -365,7 +351,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             border: Border.all(color: kBorder, width: 1),
                             boxShadow: [
                               BoxShadow(
-                                color: const Color(0xFF000000).withOpacity(0.35),
+                                color: const Color(0xFF000000).withValues(alpha: 0.35),
                                 blurRadius: 10,
                                 offset: const Offset(0, 6),
                               ),
@@ -403,7 +389,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final authProv = context.watch<app_auth.AuthProvider>();
+    // final authProv = context.watch<app_auth.AuthProvider>(); // ← removed (unused)
 
     final user = FirebaseAuth.instance.currentUser;
     final String userName =
@@ -501,7 +487,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ),
 
                 const SizedBox(height: 28),
-                _HelpCard(onTap: _showSupportSheet), // ← now opens in-app support sheet
+                _HelpCard(onTap: _showSupportSheet), // ← in-app support sheet
                 const SizedBox(height: 28),
 
                 Center(
@@ -548,7 +534,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         return AlertDialog(
           insetPadding: EdgeInsets.fromLTRB(
             16,
-            MediaQuery.of(ctx).padding.top + 12,
+            MediaQuery.of(ctx).padding.top + 12, // ✅ fixed: MediaQuery
             16,
             16,
           ),
@@ -599,7 +585,7 @@ class _WelcomeCard extends StatelessWidget {
         border: Border.all(color: kBorder, width: 1),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF000000).withOpacity(0.45),
+            color: const Color(0xFF000000).withValues(alpha: 0.45),
             blurRadius: 12,
             offset: const Offset(0, 6),
           ),
@@ -612,9 +598,9 @@ class _WelcomeCard extends StatelessWidget {
             height: 46,
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: Colors.white.withOpacity(0.06),
+              color: Colors.white.withValues(alpha: 0.06),
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: Colors.white.withOpacity(0.9)),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.9)),
             ),
             child: const Icon(Icons.person, color: Colors.white, size: 24),
           ),
@@ -675,7 +661,7 @@ class _CardBlock extends StatelessWidget {
         border: Border.all(color: kBorder, width: 1),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF000000).withOpacity(0.35),
+            color: const Color(0xFF000000).withValues(alpha: 0.35),
             blurRadius: 10,
             offset: const Offset(0, 5),
           ),
@@ -759,7 +745,7 @@ class _HelpCard extends StatelessWidget {
           border: Border.all(color: kBorder, width: 1),
           boxShadow: [
             BoxShadow(
-              color: const Color(0xFF000000).withOpacity(0.35),
+              color: const Color(0xFF000000).withValues(alpha: 0.35),
               blurRadius: 10,
               offset: const Offset(0, 5),
             ),
@@ -896,3 +882,66 @@ These Terms of Service govern your use of Concrete Plans. By using the App, you 
 12. Contact
 • admin@concretplans.com
 ''';
+
+// ===== “✓ Copied” micro-interaction button (same look/feel as Login) =====
+class _CopyEmailButton extends StatefulWidget {
+  const _CopyEmailButton({required this.textToCopy});
+  final String textToCopy;
+
+  @override
+  State<_CopyEmailButton> createState() => _CopyEmailButtonState();
+}
+
+class _CopyEmailButtonState extends State<_CopyEmailButton> {
+  bool _copied = false;
+
+  Future<void> _handleCopy() async {
+    await Clipboard.setData(ClipboardData(text: widget.textToCopy));
+    if (!mounted) return;
+    setState(() => _copied = true);
+    await Future.delayed(const Duration(milliseconds: 950));
+    if (!mounted) return;
+    setState(() => _copied = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 180),
+      curve: Curves.easeOutCubic,
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 180),
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeInCubic,
+        child: _copied
+            ? Container(
+                key: const ValueKey('copied-pill'),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.check_rounded, size: 16, color: Colors.white70),
+                    SizedBox(width: 6),
+                    Text(
+                      'Copied',
+                      style: TextStyle(
+                        color: Colors.white70,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            : TextButton.icon(
+                key: const ValueKey('copy-button'),
+                onPressed: _handleCopy,
+                icon: const Icon(Icons.copy_rounded, size: 16, color: Colors.white),
+                label: const Text('Copy', style: TextStyle(color: Colors.white)),
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                ),
+              ),
+      ),
+    );
+  }
+}
