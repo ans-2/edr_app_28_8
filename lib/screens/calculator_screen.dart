@@ -485,73 +485,97 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
     );
   }
 
-  // ===== Density dialog =====
+  // ===== Density dialog (Profile-style) =====
   Future<void> _editDensityDialog() async {
     final ctrl = TextEditingController(text: _fix(_densityKgPerM3, 0));
     String? err;
 
+    double _previewLbFt3(String t) {
+      final v = double.tryParse(t.trim());
+      final kgm3 = (v == null || v <= 0) ? _densityKgPerM3 : v;
+      return kgm3 * 0.06242796; // kg/m³ -> lb/ft³
+    }
+
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) {
-        return AlertDialog(
-          backgroundColor: _card,
-          title: const Text('Set density (kg/m³)',
-              style: TextStyle(color: _text)),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: ctrl,
-                keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true, signed: false),
-                style: const TextStyle(color: _text),
-                decoration: InputDecoration(
-                  hintText: 'e.g. 2130',
-                  hintStyle: const TextStyle(color: Colors.white38),
-                  filled: true,
-                  fillColor: const Color(0xFF242424),
-                  contentPadding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                  enabledBorder: OutlineInputBorder(
-                    borderSide: const BorderSide(color: _border, width: 1),
-                    borderRadius: BorderRadius.circular(10),
+        return StatefulBuilder(
+          builder: (ctx, setLocal) {
+            return AlertDialog(
+              insetPadding: EdgeInsets.fromLTRB(
+                16,
+                MediaQuery.of(ctx).padding.top + 12,
+                16,
+                16,
+              ),
+              backgroundColor: _card,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              title: const Text(
+                'Set density (kg/m³)',
+                style: TextStyle(color: _text, fontWeight: FontWeight.w800),
+              ),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: ctrl,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                      signed: false,
+                    ),
+                    style: const TextStyle(color: _text),
+                    decoration: InputDecoration(
+                      hintText: 'e.g. 2130',
+                      hintStyle: const TextStyle(color: Colors.white38),
+                      filled: true,
+                      fillColor: const Color(0xFF171717),
+                      contentPadding:
+                          const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                      enabledBorder: OutlineInputBorder(
+                        borderSide: BorderSide(color: Colors.white.withOpacity(0.18)),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderSide:
+                            BorderSide(color: Colors.white.withOpacity(0.35), width: 1.2),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      errorText: err,
+                      errorStyle: const TextStyle(color: _errorRed, fontSize: 11, height: 1.2),
+                    ),
+                    onChanged: (t) {
+                      final v = double.tryParse(t.trim());
+                      setLocal(() {
+                        err = (v == null || v <= 0) ? 'Enter a value > 0' : null;
+                      });
+                    },
                   ),
-                  focusedBorder: OutlineInputBorder(
-                    borderSide: const BorderSide(color: _border, width: 1.5),
-                    borderRadius: BorderRadius.circular(10),
+                  const SizedBox(height: 8),
+                  Text(
+                    '≈ ${_fix(_previewLbFt3(ctrl.text), 0)} lb/ft³',
+                    style: const TextStyle(color: _textMuted, fontSize: 12),
                   ),
-                  errorText: err,
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(false),
+                  child: const Text('Cancel', style: TextStyle(color: Colors.white)),
                 ),
-                onChanged: (t) {
-                  final v = double.tryParse(t.trim());
-                  err = (v == null || v <= 0) ? 'Enter a value > 0' : null;
-                },
-              ),
-              const SizedBox(height: 8),
-              Text(
-                '≈ ${_fix((double.tryParse(ctrl.text) ?? _densityKgPerM3) * 0.06242796, 0)} lb/ft³',
-                style: const TextStyle(color: _textMuted, fontSize: 12),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('Cancel'),
-            ),
-            TextButton(
-              onPressed: () {
-                final v = double.tryParse(ctrl.text.trim());
-                if (v == null || v <= 0) {
-                  err = 'Enter a value > 0';
-                  (ctx as Element).markNeedsBuild();
-                  return;
-                }
-                Navigator.of(ctx).pop(true);
-              },
-              child: const Text('Save'),
-            ),
-          ],
+                TextButton(
+                  onPressed: () {
+                    final v = double.tryParse(ctrl.text.trim());
+                    if (v == null || v <= 0) {
+                      setLocal(() => err = 'Enter a value > 0');
+                      return;
+                    }
+                    Navigator.of(ctx).pop(true);
+                  },
+                  child: const Text('Save', style: TextStyle(color: Colors.white)),
+                ),
+              ],
+            );
+          },
         );
       },
     );

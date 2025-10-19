@@ -116,18 +116,41 @@ class _ChatScreenState extends State<ChatScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        insetPadding: EdgeInsets.fromLTRB(
+          16,
+          MediaQuery.of(ctx).padding.top + 12, // match Profile dialog
+          16,
+          16,
+        ),
         backgroundColor: _card,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        title: const Text('Rename plan', style: TextStyle(color: Colors.white)),
+        title: const Text(
+          'Rename plan',
+          style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
+        ),
         content: Form(
           key: formKey,
           child: TextFormField(
             controller: controller,
             autofocus: true,
             style: const TextStyle(color: Colors.white),
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               hintText: 'Enter a new name',
-              hintStyle: TextStyle(color: Colors.white70),
+              hintStyle: const TextStyle(color: Colors.white70),
+              filled: true,
+              fillColor: const Color(0xFF171717),
+              contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+              enabledBorder: OutlineInputBorder(
+                borderSide: BorderSide(color: Colors.white.withOpacity(0.18)),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderSide:
+                    BorderSide(color: Colors.white.withOpacity(0.35), width: 1.2),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              counterText: '',
             ),
             maxLength: 60,
             validator: (v) {
@@ -141,7 +164,7 @@ class _ChatScreenState extends State<ChatScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
+            child: const Text('Cancel', style: TextStyle(color: Colors.white)),
           ),
           TextButton(
             onPressed: () {
@@ -149,7 +172,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 Navigator.of(ctx).pop(true);
               }
             },
-            child: const Text('Save'),
+            child: const Text('Save', style: TextStyle(color: Colors.white)),
           ),
         ],
       ),
@@ -187,21 +210,30 @@ class _ChatScreenState extends State<ChatScreen> {
 
     final confirm = await showDialog<bool>(
       context: context,
-      builder: (_) => AlertDialog(
+      builder: (ctx) => AlertDialog(
+        insetPadding: EdgeInsets.fromLTRB(
+          16,
+          MediaQuery.of(ctx).padding.top + 12, // match Profile dialog
+          16,
+          16,
+        ),
         backgroundColor: _card,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        title: const Text('Delete this plan?', style: TextStyle(color: Colors.white)),
+        title: const Text(
+          'Delete this plan?',
+          style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
+        ),
         content: const Text(
           'This will delete the plan and all its messages. This action cannot be undone.',
-          style: TextStyle(color: Colors.white70),
+          style: TextStyle(color: Colors.white70, height: 1.35),
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel', style: TextStyle(color: Colors.white)),
           ),
           TextButton(
-            onPressed: () => Navigator.of(context).pop(true),
+            onPressed: () => Navigator.of(ctx).pop(true),
             child: const Text('Delete', style: TextStyle(color: Colors.redAccent)),
           ),
         ],

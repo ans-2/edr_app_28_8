@@ -24,6 +24,13 @@ class ChatDrawer extends StatelessWidget {
     this.isBusy = false, // ← backward compatible default
   });
 
+  // ---- Match ProfileScreen dialog look/feel ----
+  static const Color _kCard = Color(0xFF1F1F1F);
+  static const Color _kText = Colors.white;
+  static const Color _kTextMuted = Colors.white70;
+  static const Color _kBorder = Colors.white;
+  static const double _kRadius = 12.0;
+
   @override
   Widget build(BuildContext context) {
     if (uid == null) {
@@ -222,17 +229,42 @@ class ChatDrawer extends StatelessWidget {
       context: context,
       builder: (ctx) {
         return AlertDialog(
-          backgroundColor: const Color(0xFF1F1F1F),
-          title: const Text('Rename plan', style: TextStyle(color: Colors.white)),
+          insetPadding: EdgeInsets.fromLTRB(
+            16,
+            MediaQuery.of(ctx).padding.top + 12, // match ProfileScreen spacing
+            16,
+            16,
+          ),
+          backgroundColor: _kCard,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(_kRadius),
+          ),
+          title: const Text(
+            'Rename plan',
+            style: TextStyle(color: _kText, fontWeight: FontWeight.w800),
+          ),
           content: Form(
             key: formKey,
             child: TextFormField(
               controller: controller,
               autofocus: true,
-              style: const TextStyle(color: Colors.white),
-              decoration: const InputDecoration(
+              style: const TextStyle(color: _kText),
+              decoration: InputDecoration(
                 hintText: 'Enter a name',
-                hintStyle: TextStyle(color: Colors.white54),
+                hintStyle: const TextStyle(color: _kTextMuted),
+                filled: true,
+                fillColor: const Color(0xFF171717),
+                enabledBorder: OutlineInputBorder(
+                  borderSide: BorderSide(color: _kBorder.withOpacity(0.18)),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderSide: BorderSide(color: _kBorder.withOpacity(0.35), width: 1.2),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                counterText: '',
               ),
               maxLength: 60,
               validator: (v) {
@@ -246,15 +278,15 @@ class ChatDrawer extends StatelessWidget {
           actions: [
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('Cancel'),
+              child: const Text('Cancel', style: TextStyle(color: Colors.white)),
             ),
-            ElevatedButton(
+            TextButton(
               onPressed: () {
                 if (formKey.currentState?.validate() ?? false) {
                   Navigator.of(ctx).pop(true);
                 }
               },
-              child: const Text('Save'),
+              child: const Text('Save', style: TextStyle(color: Colors.white)),
             ),
           ],
         );
@@ -287,21 +319,32 @@ class ChatDrawer extends StatelessWidget {
       context: context,
       builder: (ctx) {
         return AlertDialog(
-          backgroundColor: const Color(0xFF1F1F1F),
-          title: const Text('Delete plan', style: TextStyle(color: Colors.white)),
+          insetPadding: EdgeInsets.fromLTRB(
+            16,
+            MediaQuery.of(ctx).padding.top + 12, // match ProfileScreen spacing
+            16,
+            16,
+          ),
+          backgroundColor: _kCard,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(_kRadius),
+          ),
+          title: const Text(
+            'Delete plan',
+            style: TextStyle(color: _kText, fontWeight: FontWeight.w800),
+          ),
           content: Text(
             'Delete "$title"? This action cannot be undone.',
-            style: const TextStyle(color: Colors.white70),
+            style: const TextStyle(color: _kTextMuted, height: 1.35),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('Cancel'),
+              child: const Text('Cancel', style: TextStyle(color: Colors.white)),
             ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
+            TextButton(
               onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('Delete'),
+              child: const Text('Delete', style: TextStyle(color: Colors.redAccent)),
             ),
           ],
         );
