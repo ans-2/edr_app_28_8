@@ -7,8 +7,8 @@ import 'package:purchases_flutter/purchases_flutter.dart';
 import 'package:flutter/services.dart'; // PlatformException + Clipboard
 import 'dart:io' show Platform;
 import 'package:url_launcher/url_launcher.dart';
-import 'package:concrete_plans/providers/auth_provider.dart' as app_auth; // avoid clash with firebase's AuthProvider
-import 'package:concrete_plans/ui/ui_loading.dart'; // global loading helper
+import 'package:ConcretePlans/providers/auth_provider.dart' as app_auth; // avoid clash with firebase's AuthProvider
+import 'package:ConcretePlans/ui/ui_loading.dart'; // global loading helper
 
 /* ---------- Shared style (aligned with Usage/Upload/Chat) ---------- */
 const Color kBg = Colors.black;                 // same as Upload/Chat _bg
@@ -180,7 +180,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   // ===== NEW: Support sheet (no app launching) =====
   Future<void> _showSupportSheet() async {
     if (!mounted) return;
-    const supportEmail = 'admin@concreteplans.com';
+    const supportEmail = 'support@concreteplans.com';
 
     await showModalBottomSheet<void>(
       context: context,
@@ -269,7 +269,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                   const SizedBox(width: 8),
                                   const Expanded(
                                     child: SelectableText(
-                                      'admin@concreteplans.com',
+                                      'support@concreteplans.com',
                                       style: TextStyle(
                                         color: kText,
                                         fontSize: 16,
@@ -477,8 +477,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     const _Separator(),
                     _SettingsTile(
                       icon: Icons.gavel_outlined,
-                      title: 'Terms of Service',
-                      onTap: () => _openUrl('https://concreteplans.github.io/terms/'),
+                      title: 'Terms of Use',
+                      onTap: () => _openUrl('https://www.apple.com/legal/internet-services/itunes/dev/stdeula/'),
                     ),
                     const _Separator(),
                     _SettingsTile(
@@ -773,7 +773,7 @@ class _HelpCard extends StatelessWidget {
                     ),
                   ),
                   SizedBox(height: 6),
-                  Text('Email our team: admin@concreteplans.com',
+                  Text('Email our team: support@concreteplans.com',
                       style: TextStyle(color: kTextMuted, fontSize: 14)),
                 ],
               ),
@@ -798,7 +798,7 @@ Key features:
 • Track messages/uploads and choose a plan that fits.
 • Manage subscriptions on the App Store.
 
-Purchases are handled by Apple. We do not store your full payment information. If you have questions or need help, contact us at admin@concreteplans.com.
+Purchases are handled by Apple. We do not store your full payment information. If you have questions or need help, contact us at support@concreteplans.com.
 ''';
 
 // ===== “✓ Copied” micro-interaction button (same look/feel as Login) =====

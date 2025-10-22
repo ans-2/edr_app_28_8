@@ -287,7 +287,7 @@ class _AppTutorialScreenState extends State<AppTutorialScreen> {
               ),
             ),
 
-            // Page dots + bottom actions (card-like bar)
+            // Page dots + bottom actions
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
               child: Center(
@@ -296,9 +296,9 @@ class _AppTutorialScreenState extends State<AppTutorialScreen> {
             ),
             Container(
               height: barHeight,
-              decoration: BoxDecoration(
+              decoration: const BoxDecoration(
                 color: kCard,
-                border: const Border(
+                border: Border(
                   top: BorderSide(color: kBorder, width: 1),
                 ),
               ),
@@ -309,9 +309,8 @@ class _AppTutorialScreenState extends State<AppTutorialScreen> {
                     onPressed: _index == 0 ? null : _back,
                     style: OutlinedButton.styleFrom(
                       side: BorderSide(
-                        color: _index == 0
-                            ? Colors.white24
-                            : kBorder,
+                        color:
+                            _index == 0 ? Colors.white24 : kBorder,
                       ),
                       foregroundColor:
                           _index == 0 ? Colors.white38 : kText,
@@ -348,10 +347,9 @@ class _AppTutorialScreenState extends State<AppTutorialScreen> {
                             : Icons.arrow_forward_rounded,
                         size: 20,
                       ),
-                      label: Text(
-                          _index == _slides.length - 1
-                              ? 'Start App'
-                              : 'Next'),
+                      label: Text(_index == _slides.length - 1
+                          ? 'Start App'
+                          : 'Next'),
                       style: ElevatedButton.styleFrom(
                         foregroundColor: Colors.black,
                         backgroundColor: Colors.white,
@@ -395,7 +393,7 @@ class _Slide {
   });
 }
 
-/// HERO slide (card layout to match app)
+/// HERO slide — minimal chrome; image fills width, no crop
 class _HeroSlide extends StatelessWidget {
   final String title;
   final String? subtitle;
@@ -415,65 +413,45 @@ class _HeroSlide extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Card container like Upload/Usage screens
     return Padding(
+      // light outer spacing only
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-      child: Container(
-        padding: const EdgeInsets.all(16.0),
-        decoration: BoxDecoration(
-          color: kCard,
-          borderRadius: BorderRadius.circular(kRadius),
-          border: const Border.fromBorderSide(
-            BorderSide(color: kBorder, width: 1.0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _HeadingRow(
+            icon: icon,
+            title: title,
+            subtitle: subtitle,
+            tileSize: 51,
+            iconSize: 27,
+            fontSize: 22,
           ),
-          boxShadow: const [
-            BoxShadow(
-              color: Color.fromRGBO(0, 0, 0, 0.45),
-              blurRadius: 10,
-              offset: Offset(0, 6),
-            ),
-          ],
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _HeadingRow(
-              icon: icon,
-              title: title,
-              subtitle: subtitle,
-              tileSize: 51,
-              iconSize: 27,
-              fontSize: 22,
-            ),
-            const SizedBox(height: 12),
-            Expanded(
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(10),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: Colors.black.withOpacity(0.20),
-                    border: Border.all(color: Colors.white24, width: 1),
-                    borderRadius: BorderRadius.circular(10),
+          const SizedBox(height: 10),
+          // Big, edge-to-edge content. No boxes. No cropping.
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final maxW = constraints.maxWidth;
+                if (isFinal) {
+                  return const Center(child: _SuccessCard());
+                }
+                if (imagePath == null) {
+                  return const SizedBox.shrink();
+                }
+                return Center(
+                  child: Image.asset(
+                    imagePath!,
+                    width: maxW,                // fit the whole width
+                    height: double.infinity,    // use all available height
+                    fit: BoxFit.contain,        // NEVER crop
+                    filterQuality: FilterQuality.high,
                   ),
-                  child: Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(8.0),
-                      child: isFinal
-                          ? const _SuccessCard()
-                          : (imagePath != null
-                              ? Image.asset(
-                                  imagePath!,
-                                  fit: BoxFit.contain,
-                                  filterQuality: FilterQuality.high,
-                                )
-                              : const SizedBox.shrink()),
-                    ),
-                  ),
-                ),
-              ),
+                );
+              },
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -515,7 +493,7 @@ class _SuccessCard extends StatelessWidget {
   }
 }
 
-/// Heading row (icon tile + bold title) with the same “pill” vibe
+/// Heading row (icon tile + bold title)
 class _HeadingRow extends StatelessWidget {
   final IconData icon;
   final String title;
@@ -603,7 +581,7 @@ class _HeadingRow extends StatelessWidget {
   }
 }
 
-/// Page indicator dots (keep same language as rest of app)
+/// Page indicator dots
 class _PageDots extends StatelessWidget {
   final int count;
   final int index;

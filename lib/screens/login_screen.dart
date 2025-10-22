@@ -1,8 +1,8 @@
 // lib/screens/login_screen.dart
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:concrete_plans/providers/auth_provider.dart';
-import 'package:concrete_plans/ui/ui_loading.dart';
+import 'package:ConcretePlans/providers/auth_provider.dart';
+import 'package:ConcretePlans/ui/ui_loading.dart';
 import 'package:flutter/services.dart'; // Clipboard for "Copy email"
 import 'package:url_launcher/url_launcher.dart'; // open external legal/support URLs
 
@@ -50,7 +50,7 @@ class _LoginScreenState extends State<LoginScreen> {
   // ===== In-app Help & Support (no external apps) =====
   Future<void> _showSupportSheet() async {
     if (!mounted) return;
-    const email = 'admin@concreteplans.com';
+    const email = 'support@concreteplans.com';
 
     await showModalBottomSheet<void>(
       context: context,
@@ -140,7 +140,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                   const SizedBox(width: 8),
                                   const Expanded(
                                     child: SelectableText(
-                                      'admin@concreteplans.com',
+                                      'support@concreteplans.com',
                                       style: TextStyle(
                                         color: Colors.white,
                                         fontSize: 16,

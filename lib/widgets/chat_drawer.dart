@@ -2,9 +2,9 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart'; // ← for FirebaseFunctionsException
-import 'package:concrete_plans/services/chat_service.dart';
-import 'package:concrete_plans/services/functions_service.dart'; // ← for rename/delete callables
-import 'package:concrete_plans/ui/ui_loading.dart'; // ← global loader
+import 'package:ConcretePlans/services/chat_service.dart';
+import 'package:ConcretePlans/services/functions_service.dart'; // ← for rename/delete callables
+import 'package:ConcretePlans/ui/ui_loading.dart'; // ← global loader
 
 class ChatDrawer extends StatelessWidget {
   final String? uid;

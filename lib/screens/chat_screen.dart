@@ -2,18 +2,18 @@
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:concrete_plans/services/functions_service.dart';
+import 'package:ConcretePlans/services/functions_service.dart';
 import 'package:cloud_functions/cloud_functions.dart'; // for FirebaseFunctionsException messages
 import 'package:cloud_firestore/cloud_firestore.dart'; // ← read current chat title
-import 'package:concrete_plans/models/chat_message.dart';
-import 'package:concrete_plans/providers/chat_provider.dart';
-import 'package:concrete_plans/providers/auth_provider.dart';
-import 'package:concrete_plans/widgets/chat_drawer.dart';
+import 'package:ConcretePlans/models/chat_message.dart';
+import 'package:ConcretePlans/providers/chat_provider.dart';
+import 'package:ConcretePlans/providers/auth_provider.dart';
+import 'package:ConcretePlans/widgets/chat_drawer.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:concrete_plans/ui/ui_loading.dart'; // ← global loader
+import 'package:ConcretePlans/ui/ui_loading.dart'; // ← global loader
 import 'package:flutter/services.dart'; // ← for SmartDashesType/SmartQuotesType
-import 'package:concrete_plans/ui/loading_overlay.dart'; // ← ArcChaseSpinner
+import 'package:ConcretePlans/ui/loading_overlay.dart'; // ← ArcChaseSpinner
 
 /// The main chat interface screen with a cutting-edge design.
 /// Top: page-like viewer of assistant responses (swipe left/right).
