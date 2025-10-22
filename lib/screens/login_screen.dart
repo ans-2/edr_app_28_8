@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import 'package:concrete_plans/providers/auth_provider.dart';
 import 'package:concrete_plans/ui/ui_loading.dart';
 import 'package:flutter/services.dart'; // Clipboard for "Copy email"
+import 'package:url_launcher/url_launcher.dart'; // open external legal/support URLs
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -34,10 +35,22 @@ class _LoginScreenState extends State<LoginScreen> {
     if (auth.error != null) _toast(auth.error!);
   }
 
+  // ===== Simple external URL opener (legal/support) =====
+  Future<void> _openUrl(String url) async {
+    try {
+      final uri = Uri.parse(url);
+      if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+        _toast('Could not open: $url');
+      }
+    } catch (_) {
+      _toast('Could not open: $url');
+    }
+  }
+
   // ===== In-app Help & Support (no external apps) =====
   Future<void> _showSupportSheet() async {
     if (!mounted) return;
-    const email = 'admin@concretplans.com';
+    const email = 'admin@concreteplans.com';
 
     await showModalBottomSheet<void>(
       context: context,
@@ -115,8 +128,7 @@ class _LoginScreenState extends State<LoginScreen> {
                               style: TextStyle(color: Colors.white70, height: 1.35),
                             ),
                             const SizedBox(height: 10),
-                            Container
-                            (
+                            Container(
                               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                               decoration: BoxDecoration(
                                 color: Colors.white.withOpacity(0.04),
@@ -128,7 +140,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                   const SizedBox(width: 8),
                                   const Expanded(
                                     child: SelectableText(
-                                      'admin@concretplans.com',
+                                      'admin@concreteplans.com',
                                       style: TextStyle(
                                         color: Colors.white,
                                         fontSize: 16,
@@ -136,116 +148,11 @@ class _LoginScreenState extends State<LoginScreen> {
                                       ),
                                     ),
                                   ),
-                                  // 👇 Replaces the old TextButton.icon
                                   const _CopyEmailButton(textToCopy: email),
                                 ],
                               ),
                             ),
                           ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  // ===== Legal sheets (Terms / Privacy) with top padding =====
-  Future<void> _showLegalSheet({
-    required String title,
-    required String body,
-  }) async {
-    if (!mounted) return;
-
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      barrierColor: Colors.black54,
-      builder: (ctx) {
-        final topGap = MediaQuery.of(ctx).padding.top + 62;
-        final bottom = MediaQuery.of(ctx).viewPadding.bottom;
-
-        return Padding(
-          padding: EdgeInsets.only(top: topGap),
-          child: ClipRRect(
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
-            child: Material(
-              color: const Color(0xFF1F1F1F),
-              child: SafeArea(
-                top: false,
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(16, 10, 16, 12 + bottom),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      // Drag handle
-                      Container(
-                        width: 42,
-                        height: 4,
-                        margin: const EdgeInsets.only(bottom: 10),
-                        decoration: BoxDecoration(
-                          color: Colors.white24,
-                          borderRadius: BorderRadius.circular(99),
-                        ),
-                      ),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              title,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 20,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 0.2,
-                              ),
-                            ),
-                          ),
-                          IconButton(
-                            tooltip: 'Close',
-                            icon: const Icon(Icons.close_rounded, color: Colors.white70),
-                            onPressed: () => Navigator.of(ctx).maybePop(),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      Expanded(
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF171717),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: Colors.white, width: 1),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withOpacity(0.35),
-                                blurRadius: 10,
-                                offset: const Offset(0, 6),
-                              ),
-                            ],
-                          ),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(12),
-                            child: Scrollbar(
-                              thumbVisibility: true,
-                              child: SingleChildScrollView(
-                                padding: const EdgeInsets.fromLTRB(14, 14, 14, 18),
-                                child: SelectableText(
-                                  body,
-                                  style: const TextStyle(
-                                    color: Colors.white70,
-                                    height: 1.35,
-                                    fontSize: 14,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
                         ),
                       ),
                     ],
@@ -357,12 +264,14 @@ class _LoginScreenState extends State<LoginScreen> {
                               _SignInButton(
                                 onPressed: busy ? null : _handleGoogle,
                                 icon: const _CircleGlyph(
-                                  child: Text('G',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w800,
-                                        fontSize: 16,
-                                        color: Colors.black,
-                                      )),
+                                  child: Text(
+                                    'G',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 16,
+                                      color: Colors.black,
+                                    ),
+                                  ),
                                 ),
                                 label: 'Continue with Google',
                                 background: blue,
@@ -385,7 +294,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
                               const SizedBox(height: 18),
 
-                              // Legal
+                              // Legal (opens public URLs only)
                               Row(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
@@ -399,15 +308,15 @@ class _LoginScreenState extends State<LoginScreen> {
                                         ),
                                         children: [
                                           const TextSpan(text: 'By continuing you agree to our '),
-                                          _link('Terms', () => _showLegalSheet(
-                                            title: 'Terms of Service',
-                                            body: _termsText,
-                                          )),
+                                          _link(
+                                            'Terms',
+                                            () => _openUrl('https://concreteplans.github.io/terms/'),
+                                          ),
                                           const TextSpan(text: ' and '),
-                                          _link('Privacy Policy', () => _showLegalSheet(
-                                            title: 'Privacy Policy',
-                                            body: _privacyText,
-                                          )),
+                                          _link(
+                                            'Privacy Policy',
+                                            () => _openUrl('https://concreteplans.github.io/Privacy-Policy/'),
+                                          ),
                                           const TextSpan(text: '.'),
                                         ],
                                       ),
@@ -655,93 +564,3 @@ class _CopyEmailButtonState extends State<_CopyEmailButton> {
     );
   }
 }
-
-/* ---------- Embedded legal copy (same tone as Profile) ---------- */
-
-const String _privacyText = '''
-This Privacy Policy explains how Concrete Plans collects, uses, and protects information when you use our mobile application and related services.
-
-Information We Collect
-• Account Information: Email address, display name, and user ID when you sign in (e.g., Sign in with Apple).
-• Usage Data: Counts of messages and uploads, plan type (Free/Plus/Pro), and timestamps to enforce fair usage and display usage stats.
-• Purchase Data: Subscription status and entitlements from Appleand our subscription provider. We do not receive your full payment details.
-• Files You Upload: PDFs and images you upload for analysis. These may be processed to extract content to answer your questions.
-• Device & Diagnostics: Basic technical logs and diagnostics to improve reliability and performance.
-
-How We Use Information
-• Provide the App’s core functionality (uploads, chat analysis, previews).
-• Enforce usage limits and show your current usage and plan status.
-• Process subscriptions and entitlements via Apple.
-• Improve the App, troubleshoot issues, and protect against abuse.
-• Communicate important updates (e.g., billing issues or feature changes).
-
-Data Retention
-• Account and usage records are retained while your account remains active.
-• Uploaded files may be stored for the duration of a chat/session and for quality assurance or feature continuity; you can delete a plan to remove associated content.
-• We may retain minimal records as required by law, security, and accounting.
-
-Sharing of Information
-• Service Providers: We use trusted services under appropriate safeguards.
-• Legal: We may disclose information to comply with law, protect rights, or respond to lawful requests.
-• We do not sell personal data.
-
-Your Choices & Rights
-• Access/Correction/Deletion: Access or update your account details in the App. For deletion or data export, email admin@concretplans.com.
-• Permissions: You can revoke file permissions at the device level at any time.
-
-Children’s Privacy
-• The App is not intended for children under 13 (or the minimum age in your jurisdiction).
-
-Security
-• We use technical and organizational measures to protect data, but no method is 100% secure.
-
-Changes
-• We may update this policy and will post the new effective date.
-
-Contact
-• admin@concretplans.com
-''';
-
-const String _termsText = '''
-These Terms of Service govern your use of Concrete Plans. By using the App, you agree to these Terms.
-
-1. Use of the App
-• You must have the legal capacity to enter into these Terms and comply with applicable laws.
-• Do not use the App for illegal, harmful, or infringing purposes, or attempt to disrupt our services.
-
-2. Account & Access
-• You are responsible for activity under your account and for keeping sign-in credentials secure.
-• We may suspend or terminate access for misuse, fraud, or violations of these Terms.
-
-3. Content You Provide
-• You are responsible for content you upload and must have all necessary rights.
-• You grant us a limited license to process your content to operate and improve the App. We do not claim ownership of your content.
-
-4. Subscriptions, Billing, Refunds
-• Paid plans are billed through Apple’s App Store. Subscriptions auto-renew until canceled in your store settings. Deleting the App does not cancel a subscription. Refunds are handled by Appleper their policies.
-
-5. Usage Limits
-• Plans include message/upload limits shown in the Usage screen. We may enforce fair-use limits.
-
-6. Intellectual Property
-• The App (excluding your uploads) is owned by us or our licensors. You receive a revocable, non-exclusive, non-transferable license to use the App.
-
-7. AI Output & No Professional Advice
-• AI-generated content may be incorrect or incomplete and is not professional advice. Verify critical outputs independently.
-
-8. Disclaimers; Limitation of Liability
-• The App is provided "AS IS". To the maximum extent permitted by law, we are not liable for indirect, incidental, special, consequential, or punitive damages.
-• Our total liability is limited to fees you paid to us (if any) in the 12 months preceding the claim.
-
-9. Termination
-• You may stop using the App at any time. We may suspend or terminate access for violations or where required by law/security.
-
-10. Changes
-• We may update these Terms and will post the new effective date.
-
-11. Governing Law
-• Governed by the laws applicable in your place of residence to the extent permitted by consumer-protection rules.
-
-12. Contact
-• admin@concretplans.com
-''';

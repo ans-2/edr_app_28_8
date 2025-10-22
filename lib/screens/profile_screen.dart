@@ -34,6 +34,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ..showSnackBar(SnackBar(content: Text(msg)));
   }
 
+  Future<void> _openUrl(String url) async {
+    try {
+      final uri = Uri.parse(url);
+      if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+        _toast('Could not open: $url');
+      }
+    } catch (_) {
+      _toast('Could not open: $url');
+    }
+  }
+
   Future<void> _manageSubscriptions(BuildContext context) async {
     try {
       final info = await Purchases.getCustomerInfo();
@@ -169,7 +180,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   // ===== NEW: Support sheet (no app launching) =====
   Future<void> _showSupportSheet() async {
     if (!mounted) return;
-    const supportEmail = 'admin@concretplans.com';
+    const supportEmail = 'admin@concreteplans.com';
 
     await showModalBottomSheet<void>(
       context: context,
@@ -254,11 +265,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                 border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
                               ),
                               child: Row(
-                                children: const [
-                                  SizedBox(width: 8),
-                                  Expanded(
+                                children: [
+                                  const SizedBox(width: 8),
+                                  const Expanded(
                                     child: SelectableText(
-                                      'admin@concretplans.com',
+                                      'admin@concreteplans.com',
                                       style: TextStyle(
                                         color: kText,
                                         fontSize: 16,
@@ -266,7 +277,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                       ),
                                     ),
                                   ),
-                                  _CopyEmailButton(textToCopy: supportEmail),
+                                  // not const: uses a local variable
+                                  const _CopyEmailButton(textToCopy: supportEmail),
                                 ],
                               ),
                             ),
@@ -284,7 +296,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  // ===== Legal/About sheet (top gap so it’s not cramped) =====
+  // ===== Legal/About sheet (kept for local "About" only) =====
   Future<void> _showLegalSheet({
     required String title,
     required String body,
@@ -460,19 +472,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     _SettingsTile(
                       icon: Icons.privacy_tip_outlined,
                       title: 'Privacy Policy',
-                      onTap: () => _showLegalSheet(
-                        title: 'Privacy Policy',
-                        body: _privacyText,
-                      ),
+                      onTap: () => _openUrl('https://concreteplans.github.io/Privacy-Policy/'),
                     ),
                     const _Separator(),
                     _SettingsTile(
                       icon: Icons.gavel_outlined,
                       title: 'Terms of Service',
-                      onTap: () => _showLegalSheet(
-                        title: 'Terms of Service',
-                        body: _termsText,
-                      ),
+                      onTap: () => _openUrl('https://concreteplans.github.io/terms/'),
                     ),
                     const _Separator(),
                     _SettingsTile(
@@ -767,7 +773,7 @@ class _HelpCard extends StatelessWidget {
                     ),
                   ),
                   SizedBox(height: 6),
-                  Text('Email our team: admin@concretplans.com',
+                  Text('Email our team: admin@concreteplans.com',
                       style: TextStyle(color: kTextMuted, fontSize: 14)),
                 ],
               ),
@@ -781,7 +787,7 @@ class _HelpCard extends StatelessWidget {
   }
 }
 
-/* ---------- Embedded Content (Privacy / Terms / About) ---------- */
+/* ---------- Embedded Content (About only) ---------- */
 
 const String _aboutText = '''
 Concrete Plans helps you analyze engineering PDFs, ask questions, and generate insights. You can upload supported files, add context, and chat to get guidance. The app offers free and paid plans with usage limits visible in the Usage screen.
@@ -792,95 +798,7 @@ Key features:
 • Track messages/uploads and choose a plan that fits.
 • Manage subscriptions on the App Store.
 
-Purchases are handled by Apple. We do not store your full payment information. If you have questions or need help, contact us at admin@concretplans.com.
-''';
-
-const String _privacyText = '''
-This Privacy Policy explains how Concrete Plans collects, uses, and protects information when you use our mobile application and related services.
-
-Information We Collect
-• Account Information: Email address, display name, and user ID when you sign in (e.g., Sign in with Apple).
-• Usage Data: Counts of messages and uploads, plan type (Free/Plus/Pro), and timestamps to enforce fair usage and display usage stats.
-• Purchase Data: Subscription status and entitlements from Appleand our subscription provider. We do not receive your full payment details.
-• Files You Upload: PDFs and images you upload for analysis. These may be processed to extract content to answer your questions.
-• Device & Diagnostics: Basic technical logs and diagnostics to improve reliability and performance.
-
-How We Use Information
-• Provide the App’s core functionality (uploads, chat analysis, previews).
-• Enforce usage limits and show your current usage and plan status.
-• Process subscriptions and entitlements via Apple.
-• Improve the App, troubleshoot issues, and protect against abuse.
-• Communicate important updates (e.g., billing issues or feature changes).
-
-Data Retention
-• Account and usage records are retained while your account remains active.
-• Uploaded files may be stored for the duration of a chat/session and for quality assurance or feature continuity; you can delete a plan to remove associated content.
-• We may retain minimal records as required by law, security, and accounting.
-
-Sharing of Information
-• Service Providers: We use trusted services under appropriate safeguards.
-• Legal: We may disclose information to comply with law, protect rights, or respond to lawful requests.
-• We do not sell personal data.
-
-Your Choices & Rights
-• Access/Correction/Deletion: Access or update your account details in the App. For deletion or data export, email admin@concretplans.com.
-• Permissions: You can revoke file permissions at the device level at any time.
-
-Children’s Privacy
-• The App is not intended for children under 13 (or the minimum age in your jurisdiction).
-
-Security
-• We use technical and organizational measures to protect data, but no method is 100% secure.
-
-Changes
-• We may update this policy and will post the new effective date.
-
-Contact
-• admin@concretplans.com
-''';
-
-const String _termsText = '''
-These Terms of Service govern your use of Concrete Plans. By using the App, you agree to these Terms.
-
-1. Use of the App
-• You must have the legal capacity to enter into these Terms and comply with applicable laws.
-• Do not use the App for illegal, harmful, or infringing purposes, or attempt to disrupt our services.
-
-2. Account & Access
-• You are responsible for activity under your account and for keeping sign-in credentials secure.
-• We may suspend or terminate access for misuse, fraud, or violations of these Terms.
-
-3. Content You Provide
-• You are responsible for content you upload and must have all necessary rights.
-• You grant us a limited license to process your content to operate and improve the App. We do not claim ownership of your content.
-
-4. Subscriptions, Billing, Refunds
-• Paid plans are billed through Apple’s App Store. Subscriptions auto-renew until canceled in your store settings. Deleting the App does not cancel a subscription. Refunds are handled by Appleper their policies.
-
-5. Usage Limits
-• Plans include message/upload limits shown in the Usage screen. We may enforce fair-use limits.
-
-6. Intellectual Property
-• The App (excluding your uploads) is owned by us or our licensors. You receive a revocable, non-exclusive, non-transferable license to use the App.
-
-7. AI Output & No Professional Advice
-• AI-generated content may be incorrect or incomplete and is not professional advice. Verify critical outputs independently.
-
-8. Disclaimers; Limitation of Liability
-• The App is provided "AS IS". To the maximum extent permitted by law, we are not liable for indirect, incidental, special, consequential, or punitive damages.
-• Our total liability is limited to fees you paid to us (if any) in the 12 months preceding the claim.
-
-9. Termination
-• You may stop using the App at any time. We may suspend or terminate access for violations or where required by law/security.
-
-10. Changes
-• We may update these Terms and will post the new effective date.
-
-11. Governing Law
-• Governed by the laws applicable in your place of residence to the extent permitted by consumer-protection rules.
-
-12. Contact
-• admin@concretplans.com
+Purchases are handled by Apple. We do not store your full payment information. If you have questions or need help, contact us at admin@concreteplans.com.
 ''';
 
 // ===== “✓ Copied” micro-interaction button (same look/feel as Login) =====

@@ -7,18 +7,23 @@ import 'package:cloud_functions/cloud_functions.dart';
 import 'package:purchases_flutter/purchases_flutter.dart';
 
 import 'package:concrete_plans/services/purchase_service.dart';
-import 'package:concrete_plans/ui/ui_loading.dart'; // ← ADDED: global loading helper
+import 'package:concrete_plans/ui/ui_loading.dart'; // ← global loading helper
 
 class UsageScreen extends StatelessWidget {
   const UsageScreen({super.key});
 
-  // --- UI helpers (keep look & feel from your old design) ---
+  // --- UI helpers (keep look & feel) ---
 
   static const Color _bg = Colors.black;
   static const Color _card = Color(0xFF1F1F1F);
-  static const Color _accentGreen = Color.fromARGB(255, 83, 255, 88); // Accent green color
   static const Color _accentNeon = Color(0xFF00E5FF);
   static const Color _accentNeonGlow = Color(0x8000E5FF);
+
+  // App Store auto-renew disclosure (concise, compliant)
+  static const String _autoRenewDisclosure =
+      'Subscription auto-renews unless canceled at least 24 hours before the end of the period. '
+      'Payment is charged to your Apple ID. Manage or cancel in your App Store account settings. '
+      'Renewals occur at the selected price and period.';
 
   static String _prettyPlan(String tier) {
     switch (tier.toLowerCase()) {
@@ -56,7 +61,7 @@ class UsageScreen extends StatelessWidget {
     }
   }
 
-  // ← NEW: single place to wrap purchases with friendly messages
+  // Purchase wrapper
   Future<void> _buyPlan(
     BuildContext context, {
     required Future<void> Function() action,
@@ -78,7 +83,7 @@ class UsageScreen extends StatelessWidget {
 
     try {
       await UiLoading.wrap(() async {
-        await action();                 // purchasePlus / purchasePro
+        await action();
         await Purchases.syncPurchases();
         await _refreshFromServer();
       });
@@ -97,18 +102,17 @@ class UsageScreen extends StatelessWidget {
   }
 
   Future<void> _showOffersSheet(BuildContext context) async {
-    // Capture UI handles before awaits to satisfy the lint.
     final messenger = ScaffoldMessenger.of(context);
     final nav = Navigator.of(context);
 
     try {
-      // Show loader while fetching offerings.
       final offerings = await UiLoading.wrap(() => Purchases.getOfferings());
       final offering = offerings.current;
 
       if (offering == null || offering.availablePackages.isEmpty) {
-        messenger
-            .showSnackBar(const SnackBar(content: Text('No offers available right now.')));
+        messenger.showSnackBar(
+          const SnackBar(content: Text('No offers available right now.')),
+        );
         return;
       }
 
@@ -133,7 +137,7 @@ class UsageScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 12),
                   _offerTile(
-                    title: 'Pro • €9.99 / week',
+                    title: 'Pro • €5.99 / week',
                     subtitle: '30 msgs • 10 uploads • weekly reset',
                     onTap: () async {
                       await _buyPlan(
@@ -145,7 +149,7 @@ class UsageScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 8),
                   _offerTile(
-                    title: 'Plus • €29.99 / month',
+                    title: 'Plus • €14.99 / month',
                     subtitle: '100 msgs • 30 uploads • monthly reset',
                     onTap: () async {
                       await _buyPlan(
@@ -154,6 +158,26 @@ class UsageScreen extends StatelessWidget {
                       );
                       nav.maybePop();
                     },
+                  ),
+                  const SizedBox(height: 14),
+                  // Disclosure is visible before purchase sheet opens (App Store requirement)
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withOpacity(0.05),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: Colors.white.withOpacity(0.12)),
+                    ),
+                    child: const Text(
+                      UsageScreen._autoRenewDisclosure,
+                      style: TextStyle(
+                        color: Colors.white70,
+                        fontSize: 12,
+                        height: 1.35,
+                      ),
+                      textAlign: TextAlign.left,
+                    ),
                   ),
                   const SizedBox(height: 8),
                   TextButton(
@@ -176,7 +200,7 @@ class UsageScreen extends StatelessWidget {
   Future<void> _manualRefresh(BuildContext context) async {
     final messenger = ScaffoldMessenger.of(context);
     await UiLoading.wrap(() async {
-    await _refreshFromServer();
+      await _refreshFromServer();
     });
     messenger.showSnackBar(const SnackBar(content: Text('Refreshing…')));
   }
@@ -227,7 +251,8 @@ class UsageScreen extends StatelessWidget {
                 }
 
                 final data = snap.data!.data()!;
-                final String tier = ((data['plan'] as String?) ?? 'free').toLowerCase();
+                final String tier =
+                    ((data['plan'] as String?) ?? 'free').toLowerCase();
                 final usage = (data['usage'] as Map?) ?? {};
                 final planDetails = (data['planDetails'] as Map?) ?? {};
                 final limitSnapshot = (usage['limitSnapshot'] as Map?) ?? {};
@@ -236,12 +261,13 @@ class UsageScreen extends StatelessWidget {
                 final int messagesUsed = _asInt(usage['messages']);
                 final int filesUsed = _asInt(usage['uploads']);
 
-                // Per-channel limits come from server snapshot (set at cycle start)
+                // Limits snapshot (set at cycle start)
                 final int msgLimit = _asInt(limitSnapshot['messages'], 10); // -1 => Unlimited
                 final int fileLimit = _asInt(limitSnapshot['files'], 2);
 
                 return SingleChildScrollView(
-                  padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 16.0),
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 20.0, vertical: 16.0),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -279,17 +305,22 @@ class UsageScreen extends StatelessWidget {
                             const SizedBox(height: 6),
                             Text(
                               _resetHintFor(tier),
-                              style: const TextStyle(color: Colors.white60, fontSize: 12),
+                              style: const TextStyle(
+                                  color: Colors.white60, fontSize: 12),
                             ),
                             if ((planDetails['billingIssue'] as bool?) == true)
                               const Padding(
                                 padding: EdgeInsets.only(top: 6.0),
                                 child: Text(
                                   '⚠️ Billing issue detected — limits may be restricted.',
-                                  style: TextStyle(color: Colors.orangeAccent, fontSize: 12),
+                                  style: TextStyle(
+                                      color: Colors.orangeAccent, fontSize: 12),
                                 ),
                               ),
-                            const Divider(color: Colors.white, height: 24, thickness: 1),
+                            const Divider(
+                                color: Colors.white,
+                                height: 24,
+                                thickness: 1),
                             _buildStatRow(
                               context,
                               icon: Icons.chat_bubble_outline_rounded,
@@ -313,7 +344,8 @@ class UsageScreen extends StatelessWidget {
                                   backgroundColor: Colors.white,
                                   foregroundColor: Colors.black,
                                   shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(6.0)),
+                                      borderRadius:
+                                          BorderRadius.circular(6.0)),
                                   padding: const EdgeInsets.symmetric(
                                       horizontal: 16, vertical: 10),
                                   elevation: 0,
@@ -321,7 +353,8 @@ class UsageScreen extends StatelessWidget {
                                 child: const Text(
                                   'See all offers',
                                   style: TextStyle(
-                                      fontSize: 14, fontWeight: FontWeight.w600),
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600),
                                 ),
                               ),
                             ),
@@ -353,7 +386,9 @@ class UsageScreen extends StatelessWidget {
                                     'Basic AI features',
                                     'Community support',
                                   ],
-                                  buttonText: tier == 'free' ? 'Current Plan' : 'Not available',
+                                  buttonText: tier == 'free'
+                                      ? 'Current Plan'
+                                      : 'Not available',
                                   buttonEnabled: false,
                                   isCurrentPlan: tier == 'free',
                                 ),
@@ -364,19 +399,22 @@ class UsageScreen extends StatelessWidget {
                                 child: _pricingCard(
                                   context,
                                   planName: 'Pro',
-                                  price: '€9.99/week',
+                                  price: '€5.99/week',
                                   features: const [
                                     '30 messages / week',
                                     '10 uploads / week',
                                     'Advanced AI features',
                                     'Priority support',
                                   ],
-                                  buttonText: tier == 'pro' ? 'Current Plan' : 'Subscribe',
+                                  buttonText: tier == 'pro'
+                                      ? 'Current Plan'
+                                      : 'Subscribe',
                                   buttonEnabled: tier != 'pro',
                                   onPressed: () async {
                                     await _buyPlan(
                                       context,
-                                      action: PurchaseService.instance.purchasePro,
+                                      action: PurchaseService.instance
+                                          .purchasePro,
                                     );
                                   },
                                   isCurrentPlan: tier == 'pro',
@@ -392,23 +430,45 @@ class UsageScreen extends StatelessWidget {
                       _pricingCard(
                         context,
                         planName: 'Plus',
-                        price: '€29.99/month',
+                        price: '€14.99/month',
                         features: const [
                           '100 messages / month',
                           '30 uploads / month',
                           'Extra AI capabilities',
                           'Priority support',
                         ],
-                        buttonText: tier == 'plus' ? 'Current Plan' : 'Subscribe',
+                        buttonText:
+                            tier == 'plus' ? 'Current Plan' : 'Subscribe',
                         buttonEnabled: tier != 'plus',
                         onPressed: () async {
                           await _buyPlan(
                             context,
-                            action: PurchaseService.instance.purchasePlus,
+                            action:
+                                PurchaseService.instance.purchasePlus,
                           );
                         },
                         isCurrentPlan: tier == 'plus',
                         fullWidth: true,
+                      ),
+
+                      // ← Single global disclosure below Plus
+                      const SizedBox(height: 10),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withOpacity(0.05),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: Colors.white24, width: 1),
+                        ),
+                        child: const Text(
+                          UsageScreen._autoRenewDisclosure,
+                          style: TextStyle(
+                            color: Colors.white70,
+                            fontSize: 11.5,
+                            height: 1.35,
+                          ),
+                        ),
                       ),
 
                       const SizedBox(height: 42),
@@ -430,9 +490,13 @@ class UsageScreen extends StatelessWidget {
     return ListTile(
       tileColor: const Color(0xFF2A2A2A),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      title: Text(title, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
-      subtitle: Text(subtitle, style: const TextStyle(color: Colors.white70, fontSize: 12)),
-      trailing: const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white70, size: 16),
+      title: Text(title,
+          style: const TextStyle(
+              color: Colors.white, fontWeight: FontWeight.w600)),
+      subtitle: Text(subtitle,
+          style: const TextStyle(color: Colors.white70, fontSize: 12)),
+      trailing: const Icon(Icons.arrow_forward_ios_rounded,
+          color: Colors.white70, size: 16),
       onTap: onTap,
     );
   }
@@ -460,10 +524,10 @@ class UsageScreen extends StatelessWidget {
     required int limit,
   }) {
     final String displayLimit = limit == -1 ? 'Unlimited' : '$limit';
-    final double progress =
-        (limit == -1 || limit <= 0) ? 0 : currentValue / limit.clamp(1, 1 << 31);
+    final double progress = (limit == -1 || limit <= 0)
+        ? 0
+        : currentValue / limit.clamp(1, 1 << 31);
     final int? remaining = (limit == -1) ? null : (limit - currentValue).clamp(0, 1 << 31);
-
     const Color progressColor = Colors.white;
 
     return Column(
@@ -495,7 +559,8 @@ class UsageScreen extends StatelessWidget {
             child: LinearProgressIndicator(
               value: progress.clamp(0.0, 1.0),
               backgroundColor: Colors.white24,
-              valueColor: const AlwaysStoppedAnimation<Color>(progressColor),
+              valueColor:
+                  const AlwaysStoppedAnimation<Color>(progressColor),
               minHeight: 8,
               borderRadius: BorderRadius.circular(4),
             ),
@@ -516,33 +581,30 @@ class UsageScreen extends StatelessWidget {
     bool fullWidth = false,
   }) {
     final child = Container(
-      padding: const EdgeInsets.symmetric(vertical: 16.0, horizontal: 12.0),
-decoration: BoxDecoration(
-  color: _card,
-  borderRadius: BorderRadius.circular(12.0),
-
-  // Border switches to neon only when it's the current plan
-  border: Border.all(
-    color: isCurrentPlan ? _accentNeon : Colors.white,
-    width: isCurrentPlan ? 2.0 : 1.0,
-  ),
-
-  // Add a soft outer glow only when current
-  boxShadow: [
-    const BoxShadow(
-      color: Color.fromRGBO(0, 0, 0, 0.54),
-      blurRadius: 4,
-      offset: Offset(0, 2),
-    ),
-    if (isCurrentPlan)
-      BoxShadow(
-        color: _accentNeonGlow,     // translucent neon
-        blurRadius: 22,             // size of glow
-        spreadRadius: 2,            // thickness
-        offset: const Offset(0, 0), // even glow
+      padding:
+          const EdgeInsets.symmetric(vertical: 16.0, horizontal: 12.0),
+      decoration: BoxDecoration(
+        color: _card,
+        borderRadius: BorderRadius.circular(12.0),
+        border: Border.all(
+          color: isCurrentPlan ? _accentNeon : Colors.white,
+          width: isCurrentPlan ? 2.0 : 1.0,
+        ),
+        boxShadow: [
+          const BoxShadow(
+            color: Color.fromRGBO(0, 0, 0, 0.54),
+            blurRadius: 4,
+            offset: Offset(0, 2),
+          ),
+          if (isCurrentPlan)
+            BoxShadow(
+              color: _accentNeonGlow,
+              blurRadius: 22,
+              spreadRadius: 2,
+              offset: const Offset(0, 0),
+            ),
+        ],
       ),
-  ],
-),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -569,17 +631,22 @@ decoration: BoxDecoration(
             children: features
                 .map(
                   (feature) => Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 2.0),
+                    padding:
+                        const EdgeInsets.symmetric(vertical: 2.0),
                     child: Row(
                       children: [
                         const Icon(Icons.check_circle_outline_rounded,
-                            color: Color.fromARGB(174, 255, 255, 255), size: 14),
+                            color:
+                                Color.fromARGB(174, 255, 255, 255),
+                            size: 14),
                         const SizedBox(width: 6),
                         Expanded(
                           child: Text(
                             feature,
-                            style:
-                                const TextStyle(color: Color.fromARGB(153, 255, 255, 255), fontSize: 11),
+                            style: const TextStyle(
+                                color:
+                                    Color.fromARGB(153, 255, 255, 255),
+                                fontSize: 11),
                           ),
                         ),
                       ],
@@ -597,8 +664,8 @@ decoration: BoxDecoration(
                 foregroundColor: Colors.black,
                 shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(6.0)),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 12, vertical: 8),
                 elevation: 0,
               ),
               child: Text(
@@ -616,8 +683,6 @@ decoration: BoxDecoration(
     );
 
     if (fullWidth) return child;
-
-    // Non-full-width card: size handled by parent (Row sets width)
     return child;
   }
 }
@@ -631,7 +696,8 @@ class _CenteredMsg extends StatelessWidget {
     return Center(
       child: Text(
         text,
-        style: const TextStyle(color: Colors.white70, fontSize: 16),
+        style:
+            const TextStyle(color: Colors.white70, fontSize: 16),
       ),
     );
   }

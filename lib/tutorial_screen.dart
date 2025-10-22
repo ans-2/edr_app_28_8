@@ -14,14 +14,29 @@ const Color kSuccess = Color(0xFF10B981);
 /// Persist tutorial completion (optional)
 class TutorialService {
   static const String _kKey = 'tutorial_shown';
+  static const String _kDisclaimerKey = 'disclaimer_accepted';
+
+  /// Only considered "shown" if the disclaimer has also been accepted.
   static Future<bool> hasTutorialBeenShown() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getBool(_kKey) ?? false;
+    final shown = prefs.getBool(_kKey) ?? false;
+    final accepted = prefs.getBool(_kDisclaimerKey) ?? false;
+    return shown && accepted;
   }
 
   static Future<void> setTutorialShown() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kKey, true);
+  }
+
+  static Future<bool> hasAcceptedDisclaimer() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_kDisclaimerKey) ?? false;
+  }
+
+  static Future<void> setDisclaimerAccepted() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kDisclaimerKey, true);
   }
 }
 
@@ -91,6 +106,18 @@ class _AppTutorialScreenState extends State<AppTutorialScreen> {
     if (mounted) Navigator.of(context).pop(true);
   }
 
+  Future<void> _confirmAndFinish() async {
+    // If already accepted, skip the dialog.
+    final alreadyAccepted = await TutorialService.hasAcceptedDisclaimer();
+    if (!alreadyAccepted) {
+      final agreed = await _showDisclaimerDialog();
+      if (agreed != true) return; // hard block until user agrees
+      await TutorialService.setDisclaimerAccepted();
+    }
+    await TutorialService.setTutorialShown();
+    if (mounted) Navigator.of(context).pop(true);
+  }
+
   void _next() {
     HapticFeedback.selectionClick();
     if (_index < _slides.length - 1) {
@@ -99,7 +126,8 @@ class _AppTutorialScreenState extends State<AppTutorialScreen> {
         curve: Curves.easeOutCubic,
       );
     } else {
-      _finish();
+      // On the last slide, require acceptance first.
+      _confirmAndFinish();
     }
   }
 
@@ -111,6 +139,56 @@ class _AppTutorialScreenState extends State<AppTutorialScreen> {
         curve: Curves.easeOutCubic,
       );
     }
+  }
+
+  Future<bool> _showDisclaimerDialog() async {
+    return await showDialog<bool>(
+          context: context,
+          barrierDismissible: false, // must tap "I Agree"
+          builder: (ctx) {
+            return WillPopScope(
+              onWillPop: () async => false, // block system back
+              child: AlertDialog(
+                backgroundColor: kSurface,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                  side: BorderSide(color: Colors.white.withOpacity(0.14), width: 1),
+                ),
+                title: const Text(
+                  'Important: Use as a Guide Only',
+                  style: TextStyle(color: kText, fontWeight: FontWeight.w800),
+                ),
+                content: SingleChildScrollView(
+                  child: Text(
+                    "Welcome to ConcretePlans. This tool is designed to provide fast, budget-level estimates for planning and verification.\n\n"
+                    "The app's calculations (85-95% accurate) MUST be independently verified against your project plans by a qualified professional before ordering materials or performing work.\n\n"
+                    "The developer assumes no liability for errors, omissions, or financial losses resulting from the use of this software. By clicking 'Agree,' you accept full responsibility for verifying all calculations.",
+                    style: const TextStyle(color: Colors.white70, height: 1.35),
+                  ),
+                ),
+                actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                actions: [
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton(
+                      onPressed: () => Navigator.of(ctx).pop(true),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: kSuccess,
+                        foregroundColor: Colors.black,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        elevation: 0,
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        textStyle: const TextStyle(fontWeight: FontWeight.w900),
+                      ),
+                      child: const Text('I Agree'),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ) ??
+        false;
   }
 
   @override
@@ -141,7 +219,6 @@ class _AppTutorialScreenState extends State<AppTutorialScreen> {
               ),
             ),
           ),
-
 
           // Pages
           Padding(

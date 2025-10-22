@@ -64,7 +64,7 @@ class DefaultFirebaseOptions {
     messagingSenderId: '837909777970',
     projectId: 'edr-app-9290c',
     storageBucket: 'edr-app-9290c.firebasestorage.app',
-    iosBundleId: 'com.example.edrApp',
+    iosBundleId: 'com.concreteplans.concreteplansios',
   );
 
   static const FirebaseOptions macos = FirebaseOptions(
@@ -73,7 +73,7 @@ class DefaultFirebaseOptions {
     messagingSenderId: '837909777970',
     projectId: 'edr-app-9290c',
     storageBucket: 'edr-app-9290c.firebasestorage.app',
-    iosBundleId: 'com.example.edrApp',
+    iosBundleId: 'com.concreteplans.concreteplansios',
   );
 
   static const FirebaseOptions windows = FirebaseOptions(
