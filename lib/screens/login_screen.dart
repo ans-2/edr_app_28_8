@@ -309,8 +309,8 @@ class _LoginScreenState extends State<LoginScreen> {
                                         children: [
                                           const TextSpan(text: 'By continuing you agree to our '),
                                           _link(
-                                            'Terms',
-                                            () => _openUrl('https://concreteplans.github.io/terms/'),
+                                            'Terms of Use',
+                                            () => _openUrl('https://www.apple.com/legal/internet-services/itunes/dev/stdeula/'),
                                           ),
                                           const TextSpan(text: ' and '),
                                           _link(

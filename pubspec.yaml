@@ -15,7 +15,6 @@ dependencies:
   firebase_auth: ^6.0.1
   google_sign_in: ^6.2.1
   sign_in_with_apple: ^7.0.1
-  the_apple_sign_in: ^1.1.1
   http: ^1.2.1
   file_picker: ^8.3.7
   syncfusion_flutter_pdfviewer: ^30.2.7

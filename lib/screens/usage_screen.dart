@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:purchases_flutter/purchases_flutter.dart';
+import 'package:url_launcher/url_launcher.dart'; // ← NEW
 
 import 'package:concrete_plans/services/purchase_service.dart';
 import 'package:concrete_plans/ui/ui_loading.dart'; // ← global loading helper
@@ -18,6 +19,10 @@ class UsageScreen extends StatelessWidget {
   static const Color _card = Color(0xFF1F1F1F);
   static const Color _accentNeon = Color(0xFF00E5FF);
   static const Color _accentNeonGlow = Color(0x8000E5FF);
+
+  // 🔗 Required policy links
+  static const String _privacyUrl = 'https://concreteplans.github.io/Privacy-Policy/';
+  static const String _termsUrl = 'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/';
 
   // App Store auto-renew disclosure (concise, compliant)
   static const String _autoRenewDisclosure =
@@ -105,6 +110,18 @@ class UsageScreen extends StatelessWidget {
     final messenger = ScaffoldMessenger.of(context);
     final nav = Navigator.of(context);
 
+    Future<void> _openUrl(String url) async {
+      try {
+        final uri = Uri.parse(url);
+        final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+        if (!ok) {
+          messenger.showSnackBar(const SnackBar(content: Text('Could not open link.')));
+        }
+      } catch (_) {
+        messenger.showSnackBar(const SnackBar(content: Text('Could not open link.')));
+      }
+    }
+
     try {
       final offerings = await UiLoading.wrap(() => Purchases.getOfferings());
       final offering = offerings.current;
@@ -180,6 +197,22 @@ class UsageScreen extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 8),
+                  // 🔗 Required policy links inside the purchase sheet
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: 16,
+                    children: [
+                      TextButton(
+                        onPressed: () => _openUrl(_privacyUrl),
+                        child: const Text('Privacy Policy'),
+                      ),
+                      TextButton(
+                        onPressed: () => _openUrl(_termsUrl),
+                        child: const Text('Terms of Use'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
                   TextButton(
                     onPressed: () => nav.maybePop(),
                     child: const Text('Close'),
@@ -203,6 +236,20 @@ class UsageScreen extends StatelessWidget {
       await _refreshFromServer();
     });
     messenger.showSnackBar(const SnackBar(content: Text('Refreshing…')));
+  }
+
+  // ---- small helper for opening links from main page ----
+  Future<void> _openExternalLink(BuildContext context, String url) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final uri = Uri.parse(url);
+      final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!ok) {
+        messenger.showSnackBar(const SnackBar(content: Text('Could not open link.')));
+      }
+    } catch (_) {
+      messenger.showSnackBar(const SnackBar(content: Text('Could not open link.')));
+    }
   }
 
   @override
@@ -468,6 +515,24 @@ class UsageScreen extends StatelessWidget {
                             fontSize: 11.5,
                             height: 1.35,
                           ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      // 🔗 Required policy links (visible on main pricing screen)
+                      Center(
+                        child: Wrap(
+                          alignment: WrapAlignment.center,
+                          spacing: 16,
+                          children: [
+                            TextButton(
+                              onPressed: () => _openExternalLink(context, _privacyUrl),
+                              child: const Text('Privacy Policy'),
+                            ),
+                            TextButton(
+                              onPressed: () => _openExternalLink(context, _termsUrl),
+                              child: const Text('Terms of Use'),
+                            ),
+                          ],
                         ),
                       ),
 
