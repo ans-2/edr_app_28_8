@@ -1,10 +1,10 @@
 // lib/screens/upload_screen.dart
-import 'package:ConcretePlans/ui/ui_loading.dart'; // ← global loading overlay (if you use it elsewhere)
+import 'package:concreteplans/ui/ui_loading.dart'; // ← global loading overlay (if you use it elsewhere)
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:ConcretePlans/providers/chat_provider.dart';
-import 'package:ConcretePlans/providers/auth_provider.dart';
-import 'package:ConcretePlans/widgets/chat_drawer.dart';
+import 'package:concreteplans/providers/chat_provider.dart';
+import 'package:concreteplans/providers/auth_provider.dart';
+import 'package:concreteplans/widgets/chat_drawer.dart';
 import 'dart:typed_data'; // Required for Uint8List
 import 'dart:convert'; // Required for base64Encode
 import 'package:syncfusion_flutter_pdfviewer/pdfviewer.dart'; // Import PDF viewer

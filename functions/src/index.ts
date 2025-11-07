@@ -561,7 +561,7 @@ async function getEffectiveLimit(uid: string, tx?: FirebaseFirestore.Transaction
 async function computeNextChatTitle(uid: string): Promise<string> {
   const chatsSnap = await db.collection("users").doc(uid).collection("chats").get();
   let maxN = 0;
-  chatsSnap.forEach((d) => {
+  chatsSnap.forEach((d: FirebaseFirestore.QueryDocumentSnapshot) => {
     const tit = (d.get("title") as string | undefined)?.toString() ?? "";
     const m = tit.match(/^(?:chat|plan)[\s-]?(\d+)$/i);
     if (m) {
@@ -881,7 +881,7 @@ export const deleteChat = onCall<DeleteChatData>(
         const batchSnap = await msgsCol.limit(300).get();
         if (batchSnap.empty) break;
         const batch = db.batch();
-        batchSnap.docs.forEach((d) => batch.delete(d.ref));
+        batchSnap.docs.forEach((d: FirebaseFirestore.QueryDocumentSnapshot) => batch.delete(d.ref));
         await batch.commit();
       }
 
@@ -891,7 +891,7 @@ export const deleteChat = onCall<DeleteChatData>(
         const batchSnap = await filesCol.limit(300).get();
         if (batchSnap.empty) break;
         const batch = db.batch();
-        batchSnap.docs.forEach((d) => batch.delete(d.ref));
+        batchSnap.docs.forEach((d: FirebaseFirestore.QueryDocumentSnapshot) => batch.delete(d.ref));
         await batch.commit();
       }
 
@@ -904,6 +904,99 @@ export const deleteChat = onCall<DeleteChatData>(
       await bucket.deleteFiles({ prefix: `uploads/${uid}/chats/${chatId}/` });
     } catch (e) {
       logger.warn("[deleteChat] Failed to delete Storage files", { uid, chatId, error: (e as any)?.message });
+    }
+
+    return { ok: true };
+  }
+);
+
+/* ------------------------------------------------------------------ */
+/* NEW: Account deletion (Guideline 5.1.1(v))                          */
+/* ------------------------------------------------------------------ */
+type DeleteAccountResult = { ok: true };
+
+export const deleteAccount = onCall<{}>(
+  { region: "us-central1", timeoutSeconds: 540, memory: "1GiB" },
+  async (request: CallableRequest<{}>): Promise<DeleteAccountResult> => {
+    const uid = request.auth?.uid;
+    if (!uid) throw new HttpsError("unauthenticated", "Sign-in required");
+
+    // 1) Delete Storage files (best effort)
+    try {
+      const bucket = admin.storage().bucket();
+      await bucket.deleteFiles({ prefix: `uploads/${uid}/` });
+    } catch (e) {
+      logger.warn("[deleteAccount] Failed to delete Storage files", { uid, error: (e as any)?.message });
+    }
+
+    // 2) Delete Firestore /users/{uid} recursively or manually
+    try {
+      const uRef = db.collection("users").doc(uid);
+      const afs: any = admin.firestore();
+      if (typeof afs.recursiveDelete === "function") {
+        await afs.recursiveDelete(uRef, { retries: 3 });
+      } else {
+        // Manual fallback
+        // Chats
+        const chatsCol = uRef.collection("chats");
+        const chats = await chatsCol.get();
+        for (const d of chats.docs) {
+          const chatId = d.id;
+          // messages
+          const msgsCol = d.ref.collection("messages");
+          while (true) {
+            const batchSnap = await msgsCol.limit(300).get();
+            if (batchSnap.empty) break;
+            const batch = db.batch();
+            batchSnap.docs.forEach((m: FirebaseFirestore.QueryDocumentSnapshot) => batch.delete(m.ref));
+            await batch.commit();
+          }
+          // files
+          const filesCol = d.ref.collection("files");
+          while (true) {
+            const batchSnap = await filesCol.limit(300).get();
+            if (batchSnap.empty) break;
+            const batch = db.batch();
+            batchSnap.docs.forEach((f: FirebaseFirestore.QueryDocumentSnapshot) => batch.delete(f.ref));
+            await batch.commit();
+          }
+          await d.ref.delete().catch(() => {});
+          // storage per-chat (best effort)
+          try {
+            const bucket = admin.storage().bucket();
+            await bucket.deleteFiles({ prefix: `uploads/${uid}/chats/${chatId}/` });
+          } catch (_) {}
+        }
+
+        // Any other shallow subcollections under users/{uid}
+        const listCols =
+          (uRef as any).listCollections ? await (uRef as any).listCollections() : [];
+        for (const col of listCols) {
+          while (true) {
+            const snap = await col.limit(300).get();
+            if (snap.empty) break;
+            const batch = db.batch();
+            const docs = snap.docs as Array<FirebaseFirestore.QueryDocumentSnapshot>;
+            for (const docSnap of docs) {
+              batch.delete(docSnap.ref);
+            }
+            await batch.commit();
+          }
+        }
+
+        await uRef.delete().catch(() => {});
+      }
+    } catch (e) {
+      logger.error("[deleteAccount] Firestore deletion failed", { uid, error: (e as any)?.message });
+      // Proceed; we still try to remove the auth user.
+    }
+
+    // 3) Delete Firebase Auth user (final)
+    try {
+      await admin.auth().deleteUser(uid);
+    } catch (e) {
+      logger.error("[deleteAccount] Auth deletion failed", { uid, error: (e as any)?.message });
+      throw new HttpsError("internal", "Failed to delete account.");
     }
 
     return { ok: true };
@@ -1100,7 +1193,7 @@ export const callOpenAI = onCall<CallOpenAIData>(
         .limitToLast(30)
         .get();
 
-      history = msgsSnap.docs.map((d) => {
+      history = msgsSnap.docs.map((d: FirebaseFirestore.QueryDocumentSnapshot) => {
         const m = d.data() as any;
         return {
           role: (m.isUser ? "user" : "assistant") as Role,
@@ -1119,46 +1212,46 @@ export const callOpenAI = onCall<CallOpenAIData>(
         .get();
 
       persistentFileIds = filesSnap.docs
-        .map((d) => {
+        .map((d: FirebaseFirestore.QueryDocumentSnapshot) => {
           const fid = d.get("openaiFileId") as string | undefined;
           return fid ? String(fid) : "";
         })
-        .filter((s) => !!s);
+        .filter((s: string) => !!s);
     }
 
     // Merge previously saved + newly uploaded (unique)
-const allFileIds = Array.from(
-  new Set<string>([ ...persistentFileIds, ...uploadedNow.map((u) => u.fileId) ])
-);
+    const allFileIds = Array.from(
+      new Set<string>([ ...persistentFileIds, ...uploadedNow.map((u) => u.fileId) ])
+    );
 
-// ---- Build Responses API input ----
-const toContentPart = (role: Role, text: string) => {
-  // Assistant history must be output_text. User/developer are input_text.
-  return { type: role === "assistant" ? "output_text" : "input_text", text };
-};
+    // ---- Build Responses API input ----
+    const toContentPart = (role: Role, text: string) => {
+      // Assistant history must be output_text. User/developer are input_text.
+      return { type: role === "assistant" ? "output_text" : "input_text", text };
+    };
 
-const turns = (history.length > 0 ? history : incoming);
+    const turns = (history.length > 0 ? history : incoming);
 
-const base: any[] = [
-  { role: "developer", content: [{ type: "input_text", text: systemPrompt }] },
-  ...turns.map((m) => ({
-    role: m.role, // 'user' | 'assistant'
-    content: [toContentPart(m.role, m.content)],
-  })),
-];
+    const base: any[] = [
+      { role: "developer", content: [{ type: "input_text", text: systemPrompt }] },
+      ...turns.map((m) => ({
+        role: m.role, // 'user' | 'assistant'
+        content: [toContentPart(m.role, m.content)],
+      })),
+    ];
 
-// Attach all files to the MOST RECENT user message in `base`
-if (allFileIds.length > 0) {
-  for (let i = base.length - 1; i >= 0; i--) {
-    if (base[i]?.role === "user") {
-      const arr = Array.isArray(base[i].content) ? base[i].content : (base[i].content = []);
-      for (const fid of allFileIds) {
-        arr.push({ type: "input_file", file_id: fid });
+    // Attach all files to the MOST RECENT user message in `base`
+    if (allFileIds.length > 0) {
+      for (let i = base.length - 1; i >= 0; i--) {
+        if (base[i]?.role === "user") {
+          const arr = Array.isArray(base[i].content) ? base[i].content : (base[i].content = []);
+          for (const fid of allFileIds) {
+            arr.push({ type: "input_file", file_id: fid });
+          }
+          break;
+        }
       }
-      break;
     }
-  }
-}
 
     // Helper to extract plain text from Responses API result
     const extractResponsesText = (data: any): string => {
@@ -1199,13 +1292,6 @@ if (allFileIds.length > 0) {
           uid,
           chatId,
         });
-
-        // Map HTTP status to Firebase-style error codes (avoid generic INTERNAL where possible)
-        type HttpsErrorCodeLite =
-          | "ok" | "cancelled" | "unknown" | "invalid-argument" | "deadline-exceeded"
-          | "not-found" | "already-exists" | "permission-denied" | "resource-exhausted"
-          | "failed-precondition" | "aborted" | "out-of-range" | "unimplemented"
-          | "internal" | "unavailable" | "data-loss" | "unauthenticated";
 
         const message = bodyText || `${resp.status} ${resp.statusText}`;
         let code: HttpsErrorCodeLite = "unknown";

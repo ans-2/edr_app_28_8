@@ -168,4 +168,34 @@ class FunctionsService {
       );
     }
   }
+
+  /// 🧹 Delete the entire user account & data (App Store 5.1.1(v) compliance).
+  /// Cloud Function: deleteAccount({ keepSubscription })
+  ///
+  /// [keepSubscription]  If true, we only delete app data and the Firebase
+  ///                     account; we do NOT attempt to cancel an active
+  ///                     store subscription (user can manage in App Store).
+  ///                     Default false (we’ll still not cancel via server
+  ///                     unless your backend explicitly supports it).
+  Future<void> deleteAccount({ bool keepSubscription = true }) async {
+    await _ensureAuthFresh();
+    final callable = _fx.httpsCallable(
+      'deleteAccount',
+      options: HttpsCallableOptions(
+        timeout: const Duration(seconds: 230),
+      ),
+    );
+    final res = await callable.call(<String, dynamic>{
+      'keepSubscription': keepSubscription,
+      // Feel free to add a 'confirm': true gate on the backend if desired
+    });
+    final data = res.data;
+    if (data is Map && data['ok'] != true) {
+      throw FirebaseFunctionsException(
+        code: 'internal',
+        message: 'deleteAccount failed: unexpected response',
+        details: data,
+      );
+    }
+  }
 }

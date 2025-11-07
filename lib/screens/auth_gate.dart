@@ -3,9 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:flutter_native_splash/flutter_native_splash.dart';
 
-import 'package:ConcretePlans/providers/auth_provider.dart';
-import 'package:ConcretePlans/screens/home_screen.dart';
-import 'package:ConcretePlans/screens/login_screen.dart';
+import 'package:concreteplans/providers/auth_provider.dart';
+import 'package:concreteplans/screens/home_screen.dart';
+import 'package:concreteplans/screens/login_screen.dart';
 
 class AuthGate extends StatefulWidget {
   const AuthGate({super.key});

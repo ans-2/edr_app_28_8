@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../services/auth_service.dart'; // contains AuthService + SignInResult
 import '../services/purchase_service.dart'; // RevenueCat wrapper
-import 'package:ConcretePlans/ui/ui_loading.dart'; // ← use global loader
+import 'package:concreteplans/ui/ui_loading.dart'; // ← use global loader
 
 class AuthProvider extends ChangeNotifier {
   // Use the singleton instance

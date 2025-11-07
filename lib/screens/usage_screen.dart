@@ -7,8 +7,8 @@ import 'package:cloud_functions/cloud_functions.dart';
 import 'package:purchases_flutter/purchases_flutter.dart';
 import 'package:url_launcher/url_launcher.dart'; // ← NEW
 
-import 'package:ConcretePlans/services/purchase_service.dart';
-import 'package:ConcretePlans/ui/ui_loading.dart'; // ← global loading helper
+import 'package:concreteplans/services/purchase_service.dart';
+import 'package:concreteplans/ui/ui_loading.dart'; // ← global loading helper
 
 class UsageScreen extends StatelessWidget {
   const UsageScreen({super.key});

@@ -8,9 +8,9 @@ import 'package:file_picker/file_picker.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 
-import 'package:ConcretePlans/models/chat_message.dart';
-import 'package:ConcretePlans/services/chat_service.dart';
-import 'package:ConcretePlans/services/functions_service.dart';
+import 'package:concreteplans/models/chat_message.dart';
+import 'package:concreteplans/services/chat_service.dart';
+import 'package:concreteplans/services/functions_service.dart';
 
 /// Manages chat state, streams history from Firestore,
 /// and uses Cloud Functions for ALL writes (usage-enforced).

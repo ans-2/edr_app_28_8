@@ -5,11 +5,11 @@ import 'package:provider/provider.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_native_splash/flutter_native_splash.dart'; // ← add this
-import 'package:ConcretePlans/providers/chat_provider.dart';
-import 'package:ConcretePlans/providers/auth_provider.dart';
-import 'package:ConcretePlans/screens/auth_gate.dart';
-import 'package:ConcretePlans/services/purchase_service.dart';
-import 'package:ConcretePlans/ui/loading_overlay.dart';
+import 'package:concreteplans/providers/chat_provider.dart';
+import 'package:concreteplans/providers/auth_provider.dart';
+import 'package:concreteplans/screens/auth_gate.dart';
+import 'package:concreteplans/services/purchase_service.dart';
+import 'package:concreteplans/ui/loading_overlay.dart';
 
 import 'firebase_options.dart';
 

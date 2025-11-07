@@ -1,8 +1,8 @@
 // lib/screens/login_screen.dart
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:ConcretePlans/providers/auth_provider.dart';
-import 'package:ConcretePlans/ui/ui_loading.dart';
+import 'package:concreteplans/providers/auth_provider.dart';
+import 'package:concreteplans/ui/ui_loading.dart';
 import 'package:flutter/services.dart'; // Clipboard for "Copy email"
 import 'package:url_launcher/url_launcher.dart'; // open external legal/support URLs
 
@@ -260,24 +260,24 @@ class _LoginScreenState extends State<LoginScreen> {
                               ),
                               const SizedBox(height: 20),
 
-                              // Google
-                              _SignInButton(
-                                onPressed: busy ? null : _handleGoogle,
-                                icon: const _CircleGlyph(
-                                  child: Text(
-                                    'G',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w800,
-                                      fontSize: 16,
-                                      color: Colors.black,
-                                    ),
-                                  ),
-                                ),
-                                label: 'Continue with Google',
-                                background: blue,
-                                foreground: Colors.white,
-                              ),
-                              const SizedBox(height: 12),
+                              // // Google
+                              // _SignInButton(
+                              //   onPressed: busy ? null : _handleGoogle,
+                              //   icon: const _CircleGlyph(
+                              //     child: Text(
+                              //       'G',
+                              //       style: TextStyle(
+                              //         fontWeight: FontWeight.w800,
+                              //         fontSize: 16,
+                              //         color: Colors.black,
+                              //       ),
+                              //     ),
+                              //   ),
+                              //   label: 'Continue with Google',
+                              //   background: blue,
+                              //   foreground: Colors.white,
+                              // ),
+                              // const SizedBox(height: 12),
 
                               // Apple
                               _SignInButton(

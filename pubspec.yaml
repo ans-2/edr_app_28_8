@@ -1,8 +1,8 @@
-name: ConcretePlans
+name: concreteplans
 description: A cutting-edge software with file upload.
 publish_to: "none"
 
-version: 1.0.1
+version: 1.0.2+1
 
 environment:
   sdk: ">=3.0.0 <4.0.0"
@@ -27,7 +27,6 @@ dependencies:
   cloud_firestore: ^6.0.0
   cloud_functions: ^6.0.0
   flutter_native_splash: ^2.4.6
-  # 👇 ADDED: For persistent "tutorial shown" flag
   shared_preferences: ^2.2.3
 
 dev_dependencies:
@@ -39,17 +38,14 @@ dev_dependencies:
 flutter_native_splash:
   color: "#000000"
   image: assets/splash/splash.png
-  # 👇 KEY CHANGE: DISABLE ANDROID GENERATION (kept from original)
   android: false
   ios: true
 
-# ✅ launcher icon config belongs at the TOP LEVEL (not under dev_dependencies)
 flutter_launcher_icons:
   ios: true
   image_path: assets/splash/app_icon.png
   remove_alpha_ios: true
 
-# ✅ make sure this section exists
 flutter:
   uses-material-design: true
 

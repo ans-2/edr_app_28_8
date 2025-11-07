@@ -1,6 +1,6 @@
 // lib/ui/loading_overlay.dart
 import 'package:flutter/material.dart';
-import 'package:ConcretePlans/ui/ui_loading.dart';
+import 'package:concreteplans/ui/ui_loading.dart';
 import 'dart:math' as math;
 
 /// Full-screen modal overlay that listens to UiLoading.notifier.

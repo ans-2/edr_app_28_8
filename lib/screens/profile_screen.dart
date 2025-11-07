@@ -7,8 +7,9 @@ import 'package:purchases_flutter/purchases_flutter.dart';
 import 'package:flutter/services.dart'; // PlatformException + Clipboard
 import 'dart:io' show Platform;
 import 'package:url_launcher/url_launcher.dart';
-import 'package:ConcretePlans/providers/auth_provider.dart' as app_auth; // avoid clash with firebase's AuthProvider
-import 'package:ConcretePlans/ui/ui_loading.dart'; // global loading helper
+import 'package:concreteplans/providers/auth_provider.dart' as app_auth; // avoid clash with firebase's AuthProvider
+import 'package:concreteplans/ui/ui_loading.dart'; // global loading helper
+import 'package:concreteplans/services/functions_service.dart'; // ← NEW for deleteAccount
 
 /* ---------- Shared style (aligned with Usage/Upload/Chat) ---------- */
 const Color kBg = Colors.black;                 // same as Upload/Chat _bg
@@ -174,6 +175,154 @@ class _ProfileScreenState extends State<ProfileScreen> {
         title: 'Restore Purchases',
         message: 'Something went wrong. Please try again.\n\nDetails: $e',
       );
+    }
+  }
+
+  // ===== NEW: final confirm sheet requiring "DELETE" =====
+  Future<bool> _finalDeleteConfirmSheet() async {
+    if (!mounted) return false;
+    final controller = TextEditingController();
+    final result = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      barrierColor: Colors.black54,
+      builder: (ctx) {
+        final topGap = MediaQuery.of(ctx).padding.top + 12;
+        final bottom = MediaQuery.of(ctx).viewInsets.bottom + 16;
+        return Padding(
+          padding: EdgeInsets.only(top: topGap),
+          child: ClipRRect(
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
+            child: Material(
+              color: kCard,
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(16, 14, 16, bottom),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Drag handle
+                      Container(
+                        width: 42,
+                        height: 4,
+                        margin: const EdgeInsets.only(bottom: 12),
+                        decoration: BoxDecoration(
+                          color: Colors.white24,
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                      ),
+                      const Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          'Type DELETE to confirm',
+                          style: TextStyle(
+                            color: kText,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: controller,
+                        autofocus: true,
+                        style: const TextStyle(color: kText),
+                        decoration: InputDecoration(
+                          hintText: 'DELETE',
+                          hintStyle: const TextStyle(color: Colors.white38),
+                          filled: true,
+                          fillColor: const Color(0xFF171717),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            borderSide: const BorderSide(color: Colors.white24),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            borderSide: const BorderSide(color: Colors.white70),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextButton(
+                              onPressed: () => Navigator.of(ctx).pop(false),
+                              child: const Text('Cancel', style: TextStyle(color: Colors.white)),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: ElevatedButton.icon(
+                              icon: const Icon(Icons.delete_forever_rounded),
+                              label: const Text('Delete Account'),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFFB3261E),
+                                foregroundColor: Colors.white,
+                              ),
+                              onPressed: () {
+                                final ok = controller.text.trim().toUpperCase() == 'DELETE';
+                                Navigator.of(ctx).pop(ok);
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+    return result == true;
+  }
+
+  // ===== NEW: Orchestrates account deletion flow =====
+  Future<void> _confirmAndDeleteAccount() async {
+    final user = FirebaseAuth.instance.currentUser;
+    final email = user?.email ?? 'your account';
+
+    // Step 1: warning dialog
+    await _showInfoDialog(
+      title: 'Delete Account',
+      message:
+          'This will permanently delete $email, your chats, files, and usage history. '
+          'This action cannot be undone.\n\n'
+          'Subscriptions are managed by Apple/Google and are not cancelled automatically. '
+          'If you have an active subscription, use "Manage Subscription" first.',
+      showManageButton: true,
+    );
+
+    // Step 2: require explicit confirm
+    final confirmed = await _finalDeleteConfirmSheet();
+    if (!confirmed) return;
+
+    try {
+      await UiLoading.wrap(() async {
+        // Call backend to erase data & auth user
+        await FunctionsService().deleteAccount();
+
+        // Best-effort: log out of RevenueCat SDK context
+        try { await Purchases.logOut(); } catch (_) {}
+      });
+
+      if (!mounted) return;
+
+      // Also sign out locally (the auth user is deleted server-side).
+      try {
+        await context.read<app_auth.AuthProvider>().signOut();
+      } catch (_) {}
+
+      if (!mounted) return;
+      _toast('Your account has been deleted.');
+    } catch (e) {
+      if (!mounted) return;
+      _toast('Failed to delete account: $e');
     }
   }
 
@@ -496,6 +645,30 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 _HelpCard(onTap: _showSupportSheet), // ← in-app support sheet
                 const SizedBox(height: 28),
 
+                // ===== NEW: Danger Zone =====
+                const _SectionHeader('Danger Zone'),
+                const SizedBox(height: 8),
+                Container(
+                  decoration: BoxDecoration(
+                    color: kCard,
+                    borderRadius: BorderRadius.circular(kRadius),
+                    border: Border.all(color: const Color(0xFFB3261E), width: 1), // red stroke
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFF000000).withValues(alpha: 0.35),
+                        blurRadius: 10,
+                        offset: const Offset(0, 5),
+                      ),
+                    ],
+                  ),
+                  child: _SettingsTile(
+                    icon: Icons.delete_forever_rounded,
+                    title: 'Delete Account',
+                    onTap: _confirmAndDeleteAccount,
+                  ),
+                ),
+
+                const SizedBox(height: 28),
                 Center(
                   child: ElevatedButton(
                     onPressed: () async {

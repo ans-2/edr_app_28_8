@@ -3,13 +3,13 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
 
-import 'package:ConcretePlans/screens/upload_screen.dart';
-import 'package:ConcretePlans/screens/chat_screen.dart';
-import 'package:ConcretePlans/screens/usage_screen.dart';
-import 'package:ConcretePlans/screens/profile_screen.dart';
-import 'package:ConcretePlans/screens/calculator_screen.dart';
+import 'package:concreteplans/screens/upload_screen.dart';
+import 'package:concreteplans/screens/chat_screen.dart';
+import 'package:concreteplans/screens/usage_screen.dart';
+import 'package:concreteplans/screens/profile_screen.dart';
+import 'package:concreteplans/screens/calculator_screen.dart';
 // 👇 ADDED: Import the tutorial screen and logic
-import 'package:ConcretePlans/tutorial_screen.dart';
+import 'package:concreteplans/tutorial_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
