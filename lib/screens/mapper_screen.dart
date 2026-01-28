@@ -178,7 +178,7 @@ class _MapperScreenState extends State<MapperScreen> {
 
 
 
-  bool _isRightPanelVisible = true;
+  bool _isRightPanelVisible = false;
   bool _isTopPanelVisible = false; 
   bool _isLoading = false;
 
@@ -211,6 +211,7 @@ class _MapperScreenState extends State<MapperScreen> {
             _contentHeight = page.height.toDouble();
             _currentPage = pageNumber;
             _isLoading = false;
+            _resetZoomToFit();
           });
         }
         break; 
@@ -440,6 +441,7 @@ class _MapperScreenState extends State<MapperScreen> {
                 _backgroundImageBytes = _fileBytes;
                 _contentWidth = image.width.toDouble();
                 _contentHeight = image.height.toDouble();
+                _resetZoomToFit();
              });
            }
            image.dispose();
@@ -472,6 +474,27 @@ class _MapperScreenState extends State<MapperScreen> {
     } else {
       setState(() => _currentTool = mode);
     }
+  }
+
+  void _resetZoomToFit() {
+    if (!mounted || _contentWidth == 0 || _contentHeight == 0) return;
+    
+    final size = MediaQuery.of(context).size;
+    final double rightPanelW = _isRightPanelVisible ? 170.0 : 0.0;
+    final double leftPanelW = 72.0;
+    
+    final double availW = size.width - leftPanelW - rightPanelW;
+    // AppBar (kToolbarHeight usually 56) + Bottom padding (40)
+    final double availH = size.height - kToolbarHeight - 40; 
+    
+    if (availW <= 0 || availH <= 0) return;
+    
+    double scaleX = availW / _contentWidth;
+    double scaleY = availH / _contentHeight;
+    double scale = math.min(scaleX, scaleY) * 0.95; // Fit with 5% margin
+    
+    // Reset any previous transformation (translation/scale) and apply new scale
+    _transformController.value = Matrix4.identity()..scale(scale);
   }
 
   // --- INTERACTION & GESTURES ---
@@ -963,8 +986,7 @@ class _MapperScreenState extends State<MapperScreen> {
           ]),
           const SizedBox(height: 16),
           Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-             _buildCircularButton(Icons.crop_square, () => _addNewGroup(GroupType.sqPier), "SqPier"),
-             const SizedBox(width: 45), 
+
           ]),
         ],
       ),
@@ -1086,7 +1108,7 @@ class _MapperScreenState extends State<MapperScreen> {
                   ],
                    
                   const SizedBox(height: 8),
-                  Text("Vol: ${_calculateGroupMetric(group).toStringAsFixed(2)} m�", style: const TextStyle(fontSize: 11, color: Colors.white70, fontWeight: FontWeight.bold)),
+                  Text("Vol: ${_calculateGroupMetric(group).toStringAsFixed(2)} m³", style: const TextStyle(fontSize: 11, color: Colors.white70, fontWeight: FontWeight.bold)),
               ]),
             ),
           ),
@@ -1131,7 +1153,7 @@ class _MapperScreenState extends State<MapperScreen> {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: const BoxDecoration(color: Color(0xFF1A1A1A), border: Border(top: BorderSide(color: Colors.white10))),
-      child: Center(child: Text("${_getTotalVolume().toStringAsFixed(2)} m�", style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Colors.white))),
+      child: Center(child: Text("${_getTotalVolume().toStringAsFixed(2)} m³", style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Colors.white))),
     );
   }
 
@@ -1305,9 +1327,9 @@ class _MapperScreenState extends State<MapperScreen> {
                 const SizedBox(height: 16),
                 _buildLeftNavButton(ToolMode.pan, Icons.open_with, "Pan"),
                 const SizedBox(height: 16),
-                _buildLeftNavButton(ToolMode.edit, Icons.near_me, "Edit", disabled: groups.isEmpty),
-                const SizedBox(height: 16),
                 _buildLeftNavButton(ToolMode.calibrate, Icons.straighten, "Scale"),
+                const SizedBox(height: 16),
+                _buildLeftNavButton(ToolMode.edit, Icons.near_me, "Edit", disabled: groups.isEmpty),
                 const SizedBox(height: 16),
                 _buildLeftNavButton(ToolMode.polygon, Icons.polyline, "Poly", disabled: pixelsPerMeter == null),
                 const SizedBox(height: 16),
@@ -1559,7 +1581,7 @@ class PlanPainter extends CustomPainter {
              double wM = (shape.bounds.width * contentWidth) / pixelsPerMeter!;
              double rM = wM / 2.0;
              double areaM = math.pi * rM * rM;
-             String label = "R = ${rM.toStringAsFixed(2)} m\nA = ${areaM.toStringAsFixed(2)} m�$qtySuffix";
+             String label = "R = ${rM.toStringAsFixed(2)} m\nA = ${areaM.toStringAsFixed(2)} m²$qtySuffix";
              
              textPainter.text = TextSpan(text: label, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 10));
              textPainter.textAlign = TextAlign.center;
@@ -1588,7 +1610,7 @@ class PlanPainter extends CustomPainter {
                  double rInnerM = (rOuterM - group.edgeThickness).clamp(0.0, rOuterM);
                  double areaM = math.pi * (rOuterM*rOuterM - rInnerM*rInnerM);
                  
-                 String label = "R: ${rOuterM.toStringAsFixed(2)}m\nr: ${rInnerM.toStringAsFixed(2)}m\nA: ${areaM.toStringAsFixed(2)}m�$qtySuffix";
+                 String label = "R: ${rOuterM.toStringAsFixed(2)}m\nr: ${rInnerM.toStringAsFixed(2)}m\nA: ${areaM.toStringAsFixed(2)}m²$qtySuffix";
                  textPainter.text = TextSpan(text: label, style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 12));
                  textPainter.textAlign = TextAlign.left;
                  textPainter.layout();
@@ -1609,7 +1631,7 @@ class PlanPainter extends CustomPainter {
                  double wM = (shape.bounds.width * contentWidth) / pixelsPerMeter!;
                  double hM = (shape.bounds.height * contentHeight) / pixelsPerMeter!;
                  double areaM = wM * hM;
-                 String label = "L= ${wM.toStringAsFixed(2)}m\nW= ${hM.toStringAsFixed(2)}m\nA= ${areaM.toStringAsFixed(2)}m�$qtySuffix";
+                 String label = "L= ${wM.toStringAsFixed(2)}m\nW= ${hM.toStringAsFixed(2)}m\nA= ${areaM.toStringAsFixed(2)}m²$qtySuffix";
                  textPainter.text = TextSpan(text: label, style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 12));
                  textPainter.textAlign = TextAlign.center;
                  textPainter.layout();

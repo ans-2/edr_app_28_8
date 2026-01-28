@@ -28,7 +28,7 @@ class _HomeScreenState extends State<HomeScreen> {
   int _index = 0;
 
   // NEW: which tab index is the Mapper tab
-  static const int _mapperTabIndex = 2;
+  static const int _mapperTabIndex = 3;
 
   // Tutorial state
   bool _hasCheckedTutorial = false;
@@ -88,8 +88,8 @@ class _HomeScreenState extends State<HomeScreen> {
     final pages = <Widget>[
       UploadScreen(onSentNavigateToChat: () => _goTo(1)),
       const ChatScreen(),
-      const MapperScreen(), // NEW: Mapper tab at index 2
       const CalculatorScreen(),
+      const MapperScreen(), // NEW: Mapper tab at index 2
       const UsageScreen(),
       const ProfileScreen(),
     ];
@@ -142,8 +142,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 icons: const [
                   Icons.cloud_upload_rounded,
                   Icons.forum_rounded,
-                  Icons.map_rounded,         // NEW: Mapper icon
                   Icons.calculate_rounded,
+                  Icons.map_rounded,         // NEW: Mapper icon
                   Icons.bar_chart_rounded,
                   Icons.person_rounded,
                 ],
