@@ -5,6 +5,7 @@ import 'package:concreteplans/providers/auth_provider.dart';
 import 'package:concreteplans/ui/ui_loading.dart';
 import 'package:flutter/services.dart'; // Clipboard for "Copy email"
 import 'package:url_launcher/url_launcher.dart'; // open external legal/support URLs
+import 'package:font_awesome_flutter/font_awesome_flutter.dart'; // Social icons
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -50,7 +51,7 @@ class _LoginScreenState extends State<LoginScreen> {
   // ===== In-app Help & Support (no external apps) =====
   Future<void> _showSupportSheet() async {
     if (!mounted) return;
-    const email = 'support@concreteplans.com';
+    const email = 'support@concretplans.com';
 
     await showModalBottomSheet<void>(
       context: context,
@@ -140,7 +141,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                   const SizedBox(width: 8),
                                   const Expanded(
                                     child: SelectableText(
-                                      'support@concreteplans.com',
+                                      'support@concretplans.com',
                                       style: TextStyle(
                                         color: Colors.white,
                                         fontSize: 16,
@@ -348,6 +349,29 @@ class _LoginScreenState extends State<LoginScreen> {
                   },
                 ),
               ),
+            ),
+          ),
+
+          // Social Icons (Fixed at bottom)
+          Positioned(
+            left: 0, 
+            right: 0, 
+            bottom: MediaQuery.of(context).padding.bottom + 20,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                IconButton(
+                  icon: const FaIcon(FontAwesomeIcons.instagram, color: Colors.white70),
+                  onPressed: () => _openUrl('https://www.instagram.com/concreteplans_'),
+                  tooltip: 'Instagram',
+                ),
+                const SizedBox(width: 20),
+                IconButton(
+                  icon: const FaIcon(FontAwesomeIcons.facebook, color: Colors.white70),
+                  onPressed: () => _openUrl('https://www.facebook.com/ConcretePlans/'),
+                  tooltip: 'Facebook',
+                ),
+              ],
             ),
           ),
         ],

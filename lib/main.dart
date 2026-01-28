@@ -11,6 +11,9 @@ import 'package:concreteplans/screens/auth_gate.dart';
 import 'package:concreteplans/services/purchase_service.dart';
 import 'package:concreteplans/ui/loading_overlay.dart';
 
+// ↓↓↓ NEW: register MapperScreen
+import 'package:concreteplans/screens/mapper_screen.dart';
+
 import 'firebase_options.dart';
 
 Future<void> main() async {
@@ -77,6 +80,11 @@ class MyApp extends StatelessWidget {
           ),
           useMaterial3: true,
         ),
+
+        // NEW: register named route for the new screen
+        routes: {
+          MapperScreen.routeName: (_) => const MapperScreen(),
+        },
 
         // ← global loading overlay above everything (unchanged)
         builder: (context, child) => Stack(

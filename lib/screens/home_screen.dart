@@ -3,12 +3,15 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
 
+// Screens
 import 'package:concreteplans/screens/upload_screen.dart';
 import 'package:concreteplans/screens/chat_screen.dart';
 import 'package:concreteplans/screens/usage_screen.dart';
 import 'package:concreteplans/screens/profile_screen.dart';
 import 'package:concreteplans/screens/calculator_screen.dart';
-// 👇 ADDED: Import the tutorial screen and logic
+import 'package:concreteplans/screens/mapper_screen.dart';
+
+// Tutorial
 import 'package:concreteplans/tutorial_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -23,32 +26,32 @@ class _HomeScreenState extends State<HomeScreen> {
 
   late final PageController _pageController;
   int _index = 0;
-  // 👇 ADDED: State to manage the tutorial check
+
+  // NEW: which tab index is the Mapper tab
+  static const int _mapperTabIndex = 2;
+
+  // Tutorial state
   bool _hasCheckedTutorial = false;
 
   @override
   void initState() {
     super.initState();
     _pageController = PageController(initialPage: _index);
-    // 👇 ADDED: Check and show tutorial on launch
     _checkAndShowTutorial();
   }
 
-  // 👇 ADDED: Tutorial checking logic
   Future<void> _checkAndShowTutorial() async {
     final bool shown = await TutorialService.hasTutorialBeenShown();
 
     if (!shown && mounted) {
-      // Use push and wait for the result when the tutorial is done
       await Navigator.of(context).push(
         MaterialPageRoute<bool>(
           builder: (context) => const AppTutorialScreen(),
-          fullscreenDialog: true, // Use a modal style for the tutorial
+          fullscreenDialog: true,
         ),
       );
     }
 
-    // Set state once the check or the tutorial is complete
     if (mounted) {
       setState(() {
         _hasCheckedTutorial = true;
@@ -74,7 +77,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    // 👇 ADDED: Show a simple loader while waiting for the tutorial check
     if (!_hasCheckedTutorial) {
       return const Scaffold(
         backgroundColor: _screenBackdrop,
@@ -82,9 +84,11 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     }
 
+    // Pages: Upload, Chat, Mapper, Calculator, Usage, Profile
     final pages = <Widget>[
       UploadScreen(onSentNavigateToChat: () => _goTo(1)),
       const ChatScreen(),
+      const MapperScreen(), // NEW: Mapper tab at index 2
       const CalculatorScreen(),
       const UsageScreen(),
       const ProfileScreen(),
@@ -95,9 +99,16 @@ class _HomeScreenState extends State<HomeScreen> {
     final bottomInset = mq.padding.bottom;
     final bool keyboardOpen = mq.viewInsets.bottom > 0;
 
+    // Decide scroll physics:
+    // • When on Mapper tab → disable horizontal swipe (NeverScrollableScrollPhysics)
+    // • Else → normal PageScrollPhysics
+    final ScrollPhysics pagePhysics = (_index == _mapperTabIndex)
+        ? const NeverScrollableScrollPhysics()
+        : const PageScrollPhysics();
+
     return Scaffold(
       backgroundColor: _screenBackdrop,
-      resizeToAvoidBottomInset: false, // keep outer layout stable
+      resizeToAvoidBottomInset: false,
       body: Stack(
         children: [
           // Reserve space for the floating bar ONLY when keyboard is closed.
@@ -109,27 +120,29 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
             child: PageView(
               controller: _pageController,
-              physics: const PageScrollPhysics(),
+              physics: pagePhysics, // ← KEY LINE
               allowImplicitScrolling: true,
               onPageChanged: (i) => setState(() => _index = i),
               children: pages,
             ),
           ),
 
-          // Glassy bar, positioned low near the home indicator
+          // Glassy floating bottom bar
           Positioned(
             left: 10,
             right: 10,
             bottom: _FloatingIconBar.bottomOffset(bottomInset) + 15,
             child: MediaQuery.removeViewInsets(
-              removeBottom: true, // bar ignores keyboard insets
+              removeBottom: true,
               context: context,
               child: _FloatingIconBar(
                 index: _index,
                 onTap: _goTo,
+                // 6 icons to match 6 pages
                 icons: const [
                   Icons.cloud_upload_rounded,
                   Icons.forum_rounded,
+                  Icons.map_rounded,         // NEW: Mapper icon
                   Icons.calculate_rounded,
                   Icons.bar_chart_rounded,
                   Icons.person_rounded,
@@ -162,14 +175,11 @@ class _FloatingIconBar extends StatelessWidget {
 
   // How much space pages should reserve so nothing gets overlapped.
   static double reservedSpace(double bottomInset) {
-    // bar height + outer margin + a little safety if there's a home indicator
     return _barHeight + _outerVMargin + (bottomInset > 0 ? 6 : 0);
-    // tweak the +6 if you want more/less space above the home indicator
   }
 
   // How low to place the bar.
   static double bottomOffset(double bottomInset) {
-    // sit just above the home indicator; clamp to avoid negatives on Android
     return (bottomInset - 12).clamp(6.0, 18.0);
   }
 
@@ -193,7 +203,7 @@ class _FloatingIconBar extends StatelessWidget {
               BoxShadow(
                 color: Color.fromRGBO(0, 0, 0, 0.45),
                 blurRadius: 16,
-                offset: const Offset(0, 8),
+                offset: Offset(0, 8),
               ),
             ],
           ),

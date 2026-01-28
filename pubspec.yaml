@@ -2,7 +2,7 @@ name: concreteplans
 description: A cutting-edge software with file upload.
 publish_to: "none"
 
-version: 1.0.2+1
+version: 1.0.3+1
 
 environment:
   sdk: ">=3.0.0 <4.0.0"
@@ -28,6 +28,8 @@ dependencies:
   cloud_functions: ^6.0.0
   flutter_native_splash: ^2.4.6
   shared_preferences: ^2.2.3
+  printing: ^5.14.2
+  font_awesome_flutter: ^10.9.1
 
 dev_dependencies:
   flutter_test:

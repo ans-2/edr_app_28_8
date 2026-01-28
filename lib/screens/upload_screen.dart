@@ -257,7 +257,10 @@ class _UploadScreenState extends State<UploadScreen>
   }
 
   void _addDocumentSection({bool isInitial = false}) {
-    if (_documentSections.length < 2) {
+    // RESTRICTION: Only 1 section allowed
+    if (_documentSections.isNotEmpty && !isInitial) return;
+
+    if (_documentSections.length < 1) { // Forced to 1
       setState(() {
         final newSection = _DocumentSection(
           relevantDocController: TextEditingController(),
@@ -396,6 +399,14 @@ class _UploadScreenState extends State<UploadScreen>
         const SnackBar(
           content: Text('Only one file per plan is allowed. Please keep a single file before sending.'),
         ),
+      );
+      return;
+    }
+
+    // New Restriction: Must have at least one file (and exactly one, enforced above)
+    if (filesToSend.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please upload a PDF file to start.')),
       );
       return;
     }

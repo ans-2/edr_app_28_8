@@ -10,6 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:concreteplans/providers/auth_provider.dart' as app_auth; // avoid clash with firebase's AuthProvider
 import 'package:concreteplans/ui/ui_loading.dart'; // global loading helper
 import 'package:concreteplans/services/functions_service.dart'; // ← NEW for deleteAccount
+import 'package:font_awesome_flutter/font_awesome_flutter.dart'; // Social icons
 
 /* ---------- Shared style (aligned with Usage/Upload/Chat) ---------- */
 const Color kBg = Colors.black;                 // same as Upload/Chat _bg
@@ -329,7 +330,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   // ===== NEW: Support sheet (no app launching) =====
   Future<void> _showSupportSheet() async {
     if (!mounted) return;
-    const supportEmail = 'support@concreteplans.com';
+    const supportEmail = 'support@concretplans.com';
 
     await showModalBottomSheet<void>(
       context: context,
@@ -418,7 +419,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                   const SizedBox(width: 8),
                                   const Expanded(
                                     child: SelectableText(
-                                      'support@concreteplans.com',
+                                      'support@concretplans.com',
                                       style: TextStyle(
                                         color: kText,
                                         fontSize: 16,
@@ -637,6 +638,25 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         title: 'About This App',
                         body: _aboutText,
                       ),
+                    ),
+                  ],
+                ),
+
+                const SizedBox(height: 28),
+                const _SectionHeader('Follow Us'),
+                const SizedBox(height: 8),
+                _CardBlock(
+                  children: [
+                    _SettingsTile(
+                      icon: FontAwesomeIcons.instagram,
+                      title: 'Instagram',
+                      onTap: () => _openUrl('https://www.instagram.com/concreteplans_'),
+                    ),
+                    const _Separator(),
+                    _SettingsTile(
+                      icon: FontAwesomeIcons.facebook,
+                      title: 'Facebook',
+                      onTap: () => _openUrl('https://www.facebook.com/ConcretePlans/'),
                     ),
                   ],
                 ),
@@ -946,7 +966,7 @@ class _HelpCard extends StatelessWidget {
                     ),
                   ),
                   SizedBox(height: 6),
-                  Text('Email our team: support@concreteplans.com',
+                  Text('Email our team: support@concretplans.com',
                       style: TextStyle(color: kTextMuted, fontSize: 14)),
                 ],
               ),

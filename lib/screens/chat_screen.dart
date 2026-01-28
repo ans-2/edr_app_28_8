@@ -667,7 +667,7 @@ class _ChatScreenState extends State<ChatScreen> {
                           crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
                             Text(
-                              chatProvider.isLoading ? '' : '[INPUT]: ',
+                              chatProvider.isLoading ? '' : !chatProvider.hasFileUploaded ? '' : '[INPUT]: ',
                               style: TextStyle(
                                 color: chatProvider.isLoading ? _accentBlue : _accentGreen,
                                 fontWeight: FontWeight.bold,
@@ -687,7 +687,11 @@ class _ChatScreenState extends State<ChatScreen> {
                                   fontFamily: 'monospace',
                                 ),
                                 decoration: InputDecoration(
-                                  hintText: chatProvider.isLoading ? '' : 'Type your message here.....',
+                                  hintText: chatProvider.isLoading 
+                                      ? '' 
+                                      : !chatProvider.hasFileUploaded 
+                                          ? 'Please upload a PDF file to start chatting'
+                                          : 'Type your message here.....',
                                   hintStyle: TextStyle(
                                     color: _textMuted.withOpacity(0.3),
                                     fontSize: 16,
@@ -705,7 +709,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                 textInputAction: TextInputAction.send,
                                 onTapOutside: (_) => _dismissKeyboard(),
                                 onSubmitted: (text) => _sendChatMessage(chatProvider),
-                                enabled: !chatProvider.isLoading && chatProvider.currentChatId != null,
+                                enabled: !chatProvider.isLoading && chatProvider.currentChatId != null && chatProvider.hasFileUploaded,
                                 cursorColor: _accentGreen,
                               ),
                             ),

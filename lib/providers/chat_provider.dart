@@ -33,6 +33,7 @@ class ChatProvider extends ChangeNotifier {
   String? _uid;
   ChatService? _chatService;
   String? _currentChatId;
+  bool _hasFileUploaded = false; // Checks if current chat has a file
 
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _messagesSub;
 
@@ -44,6 +45,7 @@ class ChatProvider extends ChangeNotifier {
 
   bool get isLoading => _isLoading;
   String? get error => _error;
+  bool get hasFileUploaded => _hasFileUploaded; // Expose state
 
   int get userMessageCount => _userMessageCount;
   int get fileUploadCount => _fileUploadCount;
@@ -88,16 +90,18 @@ class ChatProvider extends ChangeNotifier {
     try {
       final id = await FunctionsService().createChat(title: 'New plan');
       await selectChat(id);
-    } on FirebaseFunctionsException catch (e) {
-      setError(e.message ?? e.code);
     } catch (e) {
-      setError(e.toString());
+      setError(_friendlyError(e));
     }
   }
 
   Future<void> selectChat(String chatId) async {
     _assertReady();
     _currentChatId = chatId;
+    
+    // Check if this chat already has a file (async)
+    _hasFileUploaded = await hasExistingFileInChat();
+    // notifyListeners(); // will be called below
 
     // Cancel previous stream, clear local list
     await _messagesSub?.cancel();
@@ -121,7 +125,7 @@ class ChatProvider extends ChangeNotifier {
         );
       notifyListeners();
     }, onError: (e) {
-      setError(e.toString());
+      setError(_friendlyError(e));
     });
   }
 
@@ -209,7 +213,7 @@ class ChatProvider extends ChangeNotifier {
         _uploadedFileBytes = null;
       }
     } catch (e) {
-      setError("Failed to pick file: ${e.toString()}");
+      setError(_friendlyError(e));
       _uploadedFileName = null;
       _uploadedFileBytes = null;
     } finally {
@@ -237,7 +241,7 @@ class ChatProvider extends ChangeNotifier {
         return null;
       }
     } catch (e) {
-      setError("Failed to pick file: ${e.toString()}");
+      setError(_friendlyError(e));
       return null;
     }
   }
@@ -316,24 +320,19 @@ class ChatProvider extends ChangeNotifier {
         text: text,
         filesCount: effectiveFilesCount,
       );
-    } on FirebaseFunctionsException catch (e) {
-      if (e.code == 'resource-exhausted') {
-        setError('You have reached your period limit. Please upgrade your plan.');
-      } else if (e.code == 'failed-precondition') {
-        setError('Billing issue detected. Please update your payment method to continue.');
-      } else if (e.code == 'unauthenticated') {
-        setError('Please sign in again.');
-      } else if (e.code == 'already-exists') {
-        // Belt & braces: handle a server-side policy error gracefully
-        setError('This plan already has a file attached. Start a new plan to attach a different file.');
-      } else {
-        setError('Server error: ${e.message ?? e.code}');
+      
+      // Update local state if we successfully sent files
+      if (effectiveFilesCount > 0) {
+        _hasFileUploaded = true;
       }
+
+    } on FirebaseFunctionsException catch (e) {
+      setError(_friendlyError(e));
       _isLoading = false;
       notifyListeners();
       return;
     } catch (e) {
-      setError("Failed to send your message: ${e.toString()}");
+      setError(_friendlyError(e));
       _isLoading = false;
       notifyListeners();
       return;
@@ -381,20 +380,53 @@ class ChatProvider extends ChangeNotifier {
         chatId: _currentChatId!,
         text: aiText,
       );
-    } on FirebaseFunctionsException catch (e) {
-      if (e.code == 'failed-precondition') {
-        setError('Service is not fully configured. Please try again later.');
-      } else if (e.code == 'unauthenticated') {
-        setError('Please sign in again.');
-      } else {
-        setError('Server error: ${e.message ?? e.code}');
-      }
     } catch (e) {
-      setError("Failed to get AI response: ${e.toString()}");
+      setError(_friendlyError(e));
     } finally {
       _isLoading = false;
       notifyListeners();
     }
+  }
+
+  /// Maps technical errors to user-friendly messages
+  String _friendlyError(dynamic e) {
+    if (e is FirebaseFunctionsException) {
+      switch (e.code) {
+        case 'resource-exhausted':
+          return 'You have reached your period limit. Please upgrade your plan.';
+        case 'failed-precondition':
+          return 'Billing issue detected. Please check your account.';
+        case 'unauthenticated':
+           return 'Your session has expired. Please sign in again.';
+        case 'already-exists':
+          return 'This plan already has a file attached. Please start a new plan.';
+        case 'not-found':
+          return 'Requested resource was not found.';
+        case 'deadline-exceeded':
+          return 'The request timed out. Please check your connection.';
+        case 'unavailable':
+          return 'Service is temporarily unavailable. Please try again later.';
+        default:
+          // Fallback for other Cloud Function errors
+          return e.message ?? 'Something went wrong. Please try again.';
+      }
+    } else if (e is FirebaseException) {
+      // Firestore or Auth specific
+      if (e.code == 'unavailable' || e.code == 'network-request-failed') {
+        return 'Network error. Please check your connection.';
+      }
+      return e.message ?? 'A database error occurred.';
+    }
+    
+    // Generic catch-all
+    final s = e.toString().toLowerCase();
+    if (s.contains('network') || s.contains('connection') || s.contains('socket')) {
+      return 'Network error. Please check your internet connection.';
+    }
+    
+    // Log real error to console for debugging if needed
+    debugPrint('ChatProvider Error: $e');
+    return 'Something went wrong. Please try again.';
   }
 
   /// NEW: Set or clear feedback on an assistant message.
@@ -420,15 +452,10 @@ class ChatProvider extends ChangeNotifier {
         messageId: messageId,
         feedback: feedback, // 'positive' | 'negative' | null
       );
-    } on FirebaseFunctionsException catch (e) {
-      // rollback + surface error
-      _messages[idx] = prev;
-      notifyListeners();
-      setError(e.message ?? e.code);
     } catch (e) {
       _messages[idx] = prev;
       notifyListeners();
-      setError(e.toString());
+      setError(_friendlyError(e));
     }
   }
 
