@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart'; // For Haptics
 import 'package:printing/printing.dart'; 
 import 'package:pdf/pdf.dart';
 
@@ -186,13 +187,20 @@ class _MapperScreenState extends State<MapperScreen> {
   void initState() {
     super.initState();
     _3dTransformController.value = Matrix4.identity();
+    // Add listener to trigger repaint when zooming so handles stay constant size
+    _transformController.addListener(_onZoomChanged);
   }
 
   @override
   void dispose() {
+    _transformController.removeListener(_onZoomChanged);
     _transformController.dispose();
     _3dTransformController.dispose();
     super.dispose();
+  }
+
+  void _onZoomChanged() {
+    setState(() {}); // Trigger repaint for dynamic handle sizing
   }
 
   // --- LOGIC METHODS ---
@@ -610,7 +618,12 @@ class _MapperScreenState extends State<MapperScreen> {
         _dragVertexIndex = null;
         _isDraggingGrid = false; 
 
-        double hitRadius = 15.0 / _contentWidth; 
+        _isDraggingGrid = false; 
+
+        // Dynamic hit radius based on zoom level
+        double currentScale = _transformController.value.getMaxScaleOnAxis();
+        double hitRadiusPx = 40.0 / currentScale; // Target ~40px touch area 
+        double hitRadius = hitRadiusPx / _contentWidth; 
 
         for(int g=0; g<groups.length; g++) {
            if (groups[g].pageIndex != _currentPage) continue;
@@ -622,6 +635,7 @@ class _MapperScreenState extends State<MapperScreen> {
                  if ((shape.points[v] - pt).distance < hitRadius) {
                     _dragGroupIndex = g; _dragShapeIndex = s; _dragVertexIndex = v;
                     _lastDragPos = pt;
+                    HapticFeedback.selectionClick(); // Haptic Feedback
                     return; 
                  }
               }
@@ -635,6 +649,7 @@ class _MapperScreenState extends State<MapperScreen> {
                   if ((handlePos - pt).distance < hitRadius) {
                     _dragGroupIndex = g; _dragShapeIndex = s; 
                     _isDraggingGrid = true; _isDraggingRow = true; _dragGridLineIndex = r;
+                    HapticFeedback.selectionClick(); // Haptic Feedback
                     return;
                   }
                 }
@@ -645,6 +660,7 @@ class _MapperScreenState extends State<MapperScreen> {
                   if ((handlePos - pt).distance < hitRadius) {
                     _dragGroupIndex = g; _dragShapeIndex = s; 
                     _isDraggingGrid = true; _isDraggingRow = false; _dragGridLineIndex = c;
+                    HapticFeedback.selectionClick(); // Haptic Feedback
                     return;
                   }
                 }
@@ -653,6 +669,7 @@ class _MapperScreenState extends State<MapperScreen> {
               if (shape.bounds.inflate(hitRadius/2).contains(pt)) {
                  _dragGroupIndex = g; _dragShapeIndex = s; _dragVertexIndex = null; 
                  _lastDragPos = pt;
+                 HapticFeedback.selectionClick(); // Haptic Feedback
                  return;
               }
            }
@@ -702,9 +719,50 @@ class _MapperScreenState extends State<MapperScreen> {
 
        final delta = currPos - _lastDragPos!;
        setState(() {
-          final shape = groups[_dragGroupIndex!].shapes[_dragShapeIndex!];
+          final group = groups[_dragGroupIndex!];
+          final shape = group.shapes[_dragShapeIndex!];
+          
           if (_dragVertexIndex != null) {
-             shape.points[_dragVertexIndex!] = currPos;
+             // NEW: Corner Resizing Logic
+             // If it's a Grid or Square Pier, we want to Resize the Bounds (keep it rectangular)
+             // If it's an Area (Polygon), we just move the vertex (keep it flexible)
+             
+             if (group.type == GroupType.grid || group.type == GroupType.sqPier || 
+                 group.type == GroupType.circPier || group.type == GroupType.circPierHollow) {
+                // We assume points are stored as [TL, TR, BR, BL] or similar order from creation
+                // We find the "Opposite" vertex to anchor the resize.
+                // Since it's a rectangle with 4 points:
+                // Vertex 0 (TL) <-> Vertex 2 (BR)
+                // Vertex 1 (TR) <-> Vertex 3 (BL)
+                
+                int oppositeIndex = (_dragVertexIndex! + 2) % 4;
+                if (shape.points.length > oppositeIndex) {
+                   Offset anchor = shape.points[oppositeIndex];
+                   Offset newDrag = currPos;
+                   
+                   // ROBUST RESIZE STRATEGY: Coordinate Mixing
+                   // Instead of re-sorting bounds (which swaps indices), we update adjacent vertices
+                   // based on the new drag position and the fixed anchor.
+                   // This allows "flipping" while keeping the drag handle under the finger.
+                   
+                   int adj1 = (_dragVertexIndex! + 1) % 4;
+                   int adj3 = (_dragVertexIndex! + 3) % 4;
+                   
+                   if (_dragVertexIndex! % 2 == 0) {
+                      // Even Indices (0=TL, 2=BR)
+                      shape.points[adj1] = Offset(anchor.dx, newDrag.dy);
+                      shape.points[adj3] = Offset(newDrag.dx, anchor.dy);
+                   } else {
+                      // Odd Indices (1=TR, 3=BL)
+                      shape.points[adj1] = Offset(newDrag.dx, anchor.dy);
+                      shape.points[adj3] = Offset(anchor.dx, newDrag.dy);
+                   }
+                   shape.points[_dragVertexIndex!] = newDrag;
+                }
+             } else {
+                // Polygon / Area - Move single vertex
+                shape.points[_dragVertexIndex!] = currPos;
+             }
           } else {
              for(int i=0; i<shape.points.length; i++) { shape.points[i] += delta; }
           }
@@ -1139,13 +1197,10 @@ class _MapperScreenState extends State<MapperScreen> {
   }
 
   Widget _buildCompactInput(String label, double val, Function(double) onChanged) {
-    return SizedBox(height: 35, child: TextFormField(
-        key: ValueKey(val), 
-        initialValue: val.toString(), 
-        keyboardType: TextInputType.number, 
-        style: const TextStyle(fontSize: 11, color: Colors.white),
-        decoration: InputDecoration(labelText: label, labelStyle: const TextStyle(fontSize: 9, color: Colors.white54), contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 0), filled: true, fillColor: Colors.black38, border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide.none), enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: Colors.white12)), focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: Colors.cyanAccent))),
-        onChanged: (v) { final d = double.tryParse(v); if (d != null) setState(() => onChanged(d)); },
+    return SizedBox(height: 35, child: PropertyInput(
+      label: label,
+      value: val,
+      onChanged: onChanged,
     ));
   }
 
@@ -1207,7 +1262,15 @@ class _MapperScreenState extends State<MapperScreen> {
                           contentWidth: _contentWidth,
                           contentHeight: _contentHeight,
                           pixelsPerMeter: pixelsPerMeter,
+
                           showVertices: _currentTool == ToolMode.edit,
+                          currentScale: _transformController.value.getMaxScaleOnAxis(), 
+                          // Pass drag state for highlighting
+                          draggingGridLineIndex: _isDraggingGrid ? _dragGridLineIndex : null,
+                          isDraggingRow: _isDraggingRow,
+                          draggingVertexIndex: _dragVertexIndex,
+                          activeGroupIndex: _dragGroupIndex,
+                          activeShapeIndex: _dragShapeIndex,
                         ),
                       ),
                     ),
@@ -1497,38 +1560,62 @@ class PlanPainter extends CustomPainter {
   final double contentHeight;
   final double? pixelsPerMeter;
   final bool showVertices;
+  final double currentScale; 
+  // Drag State for UI Highlighting
+  final int? draggingGridLineIndex;
+  final bool isDraggingRow;
+  final int? draggingVertexIndex;
+  final int? activeGroupIndex;
+  final int? activeShapeIndex;
 
-  PlanPainter({required this.groups, this.activeGroupId, required this.calibrationPoints, required this.activePolyPoints, this.rectStart, this.rectCurrent, required this.currentPage, required this.contentWidth, required this.contentHeight, this.pixelsPerMeter, this.showVertices = false});
+  PlanPainter({required this.groups, this.activeGroupId, required this.calibrationPoints, required this.activePolyPoints, this.rectStart, this.rectCurrent, required this.currentPage, required this.contentWidth, required this.contentHeight, this.pixelsPerMeter, this.showVertices = false, this.currentScale = 1.0, this.draggingGridLineIndex, this.isDraggingRow = true, this.draggingVertexIndex, this.activeGroupIndex, this.activeShapeIndex});
 
   @override
   void paint(Canvas canvas, Size size) {
     canvas.scale(size.width, size.height);
     double strokeW = 2.0 / size.width;
 
+    // Dynamic visual sizes
+    double visualHandleRadius = (8.0 / size.width) / currentScale;
+    double visualVertexRadius = (6.0 / size.width) / currentScale;
+    double visualActiveRadius = (9.0 / size.width) / currentScale; // Larger when active
+
     final fillPaint = Paint()..style = PaintingStyle.fill..isAntiAlias = true;
     final borderPaint = Paint()..style = PaintingStyle.stroke..strokeWidth = strokeW..isAntiAlias = true;
     final textPainter = TextPainter(textDirection: TextDirection.ltr);
 
-    final deleteIconPaint = Paint()..color = Colors.red..strokeWidth = 2.0..style = PaintingStyle.stroke;
+    final deleteIconPaint = Paint()..color = Colors.red..strokeWidth = 2.0 / currentScale..style = PaintingStyle.stroke; 
     final pointPaint = Paint()..color = Colors.blue..strokeWidth = strokeW * 2..strokeCap = StrokeCap.round;
-    final vertexPaint = Paint()..color = Colors.blueAccent..style = PaintingStyle.fill;
     
-    final gridHandlePaint = Paint()..color = Colors.orange..style = PaintingStyle.fill;
+    // Premium Handle Paints
+    final handleFillPaint = Paint()..color = Colors.white.withOpacity(0.9)..style = PaintingStyle.fill;
+    final handleBorderPaint = Paint()..color = Colors.blueAccent..style = PaintingStyle.stroke..strokeWidth = 1.5 / size.width / currentScale;
+    final activeHandleFillPaint = Paint()..color = Colors.cyanAccent..style = PaintingStyle.fill;
+    final activeHandleBorderPaint = Paint()..color = Colors.white..style = PaintingStyle.stroke..strokeWidth = 2.0 / size.width / currentScale;
+    final shadowPaint = Paint()..color = Colors.black.withOpacity(0.3)..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2);
+
     final linePaint = Paint()..color = Colors.blue..strokeWidth = strokeW..style = PaintingStyle.stroke;
 
-    for (var group in groups) {
+    for (int g = 0; g < groups.length; g++) {
+      final group = groups[g];
       if (group.pageIndex != currentPage) continue;
 
       final isSelected = group.id == activeGroupId;
       fillPaint.color = group.color.withOpacity(isSelected ? 0.3 : 0.15);
       borderPaint.color = group.color.withOpacity(isSelected ? 1.0 : 0.6);
 
-      for (var shape in group.shapes) {
+      for (int s = 0; s < group.shapes.length; s++) {
+        final shape = group.shapes[s];
+        
+        // Pass drag state to waffle grid
+        bool isShapeActive = (g == activeGroupIndex && s == activeShapeIndex);
+        
         if (group.type == GroupType.area) {
            final path = Path()..addPolygon(shape.points, true);
            canvas.drawPath(path, fillPaint);
            canvas.drawPath(path, borderPaint);
         } else if (group.type == GroupType.circPier || group.type == GroupType.circPierHollow) {
+           // ... (Circle code remains mostly same, just standard drawing)
            if (group.type == GroupType.circPierHollow && pixelsPerMeter != null) {
               double thicknessPx = group.edgeThickness * pixelsPerMeter!;
               double tRelX = thicknessPx / contentWidth;
@@ -1554,13 +1641,30 @@ class PlanPainter extends CustomPainter {
            canvas.drawRect(shape.bounds, fillPaint);
            canvas.drawRect(shape.bounds, borderPaint);
            if (group.type == GroupType.grid && pixelsPerMeter != null) {
-              _drawWaffleGrid(canvas, shape.bounds, group, borderPaint, pixelsPerMeter!, contentWidth, isSelected && showVertices, gridHandlePaint, size, group.showDimensions);
+              _drawWaffleGrid(
+                  canvas, shape.bounds, group, borderPaint, pixelsPerMeter!, 
+                  contentWidth, isSelected && showVertices, 
+                  activeHandleFillPaint, size, group.showDimensions, 
+                  visualHandleRadius, 
+                  isShapeActive ? draggingGridLineIndex : null, // Only pass index if this shape is active
+                  isDraggingRow
+              );
            }
         }
 
+        // Draw Corner Handles (Vertices)
         if (showVertices && isSelected) {
-           for (var pt in shape.points) {
-              canvas.drawCircle(pt, 5.0 / size.width, vertexPaint);
+           for (int i = 0; i < shape.points.length; i++) {
+              Offset pt = shape.points[i];
+              bool isActive = isShapeActive && draggingVertexIndex == i;
+              double r = isActive ? visualActiveRadius : visualVertexRadius;
+              
+              // Shadow
+              canvas.drawCircle(pt + Offset(1.0/size.width, 1.0/size.height), r, shadowPaint);
+              // Fill
+              canvas.drawCircle(pt, r, isActive ? activeHandleFillPaint : handleFillPaint);
+              // Border
+              canvas.drawCircle(pt, r, isActive ? activeHandleBorderPaint : handleBorderPaint);
            }
         }
 
@@ -1685,10 +1789,18 @@ class PlanPainter extends CustomPainter {
     }
   }
 
-  void _drawWaffleGrid(Canvas canvas, Rect rect, MeasurementGroup group, Paint borderPaint, double pixelsPerMeter, double contentWidth, bool drawHandles, Paint handlePaint, Size size, bool showText) {
+  void _drawWaffleGrid(Canvas canvas, Rect rect, MeasurementGroup group, Paint borderPaint, double pixelsPerMeter, double contentWidth, bool drawHandles, Paint _, Size size, bool showText, double handleRadius, int? activeDragIndex, bool isDraggingRow) {
     double beamPx = (group.beamWidth * pixelsPerMeter) / contentWidth;
     final gridPaint = Paint()..color = borderPaint.color.withOpacity(0.4)..style = PaintingStyle.fill;
-    double handleRadius = 4.0 / size.width; 
+    // New Highlight Paint
+    final activeLinePaint = Paint()..color = Colors.cyanAccent.withOpacity(0.6)..style = PaintingStyle.fill;
+    
+    // Handle Paints (re-create locally or pass them, but we want to match vertices)
+    final handleFillPaint = Paint()..color = Colors.white.withOpacity(0.9)..style = PaintingStyle.fill;
+    final handleBorderPaint = Paint()..color = Colors.orange..style = PaintingStyle.stroke..strokeWidth = 1.0 / size.width;
+    final activeHandleFillPaint = Paint()..color = Colors.cyanAccent..style = PaintingStyle.fill;
+    final shadowPaint = Paint()..color = Colors.black.withOpacity(0.3)..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2);
+
     final tracePaint = Paint()..color = Colors.white.withOpacity(0.5)..strokeWidth = 1.0/size.width..style = PaintingStyle.stroke;
     
     List<double> yPositions = [];
@@ -1708,14 +1820,35 @@ class PlanPainter extends CustomPainter {
     for (int i = 1; i < yPositions.length - 1; i++) {
       double cy = yPositions[i];
       Rect r = Rect.fromCenter(center: Offset(rect.center.dx, cy), width: rect.width, height: beamPx);
-      canvas.drawRect(r, gridPaint);
-      if (drawHandles) canvas.drawCircle(Offset(rect.right, cy), handleRadius, handlePaint);
+      
+      // Highlight dragged line
+      bool isActive = (isDraggingRow && activeDragIndex == (i - 1));
+      canvas.drawRect(r, isActive ? activeLinePaint : gridPaint);
+      
+      if (drawHandles) {
+         Offset center = Offset(rect.right, cy);
+         double rad = isActive ? handleRadius * 1.3 : handleRadius;
+         // Shadow
+         canvas.drawCircle(center + Offset(1.0/size.width, 1.0/size.height), rad, shadowPaint);
+         // Fill & Border
+         canvas.drawCircle(center, rad, isActive ? activeHandleFillPaint : handleFillPaint);
+         canvas.drawCircle(center, rad, handleBorderPaint);
+      }
     }
     for (int i = 1; i < xPositions.length - 1; i++) {
       double cx = xPositions[i];
       Rect r = Rect.fromCenter(center: Offset(cx, rect.center.dy), width: beamPx, height: rect.height);
-      canvas.drawRect(r, gridPaint);
-      if (drawHandles) canvas.drawCircle(Offset(cx, rect.bottom), handleRadius, handlePaint);
+      
+      bool isActive = (!isDraggingRow && activeDragIndex == (i - 1));
+      canvas.drawRect(r, isActive ? activeLinePaint : gridPaint);
+
+      if (drawHandles) {
+         Offset center = Offset(cx, rect.bottom);
+         double rad = isActive ? handleRadius * 1.3 : handleRadius;
+         canvas.drawCircle(center + Offset(1.0/size.width, 1.0/size.height), rad, shadowPaint);
+         canvas.drawCircle(center, rad, isActive ? activeHandleFillPaint : handleFillPaint);
+         canvas.drawCircle(center, rad, handleBorderPaint);
+      }
     }
 
     if (showText && pixelsPerMeter > 0) {
@@ -1938,4 +2071,85 @@ class ThreeDPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant ThreeDPainter old) => true;
+}
+
+class PropertyInput extends StatefulWidget {
+  final String label;
+  final double value;
+  final Function(double) onChanged;
+
+  const PropertyInput({super.key, required this.label, required this.value, required this.onChanged});
+
+  @override
+  State<PropertyInput> createState() => _PropertyInputState();
+}
+
+class _PropertyInputState extends State<PropertyInput> {
+  late TextEditingController _controller;
+  final FocusNode _focusNode = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.value.toString());
+    _focusNode.addListener(_onFocusChange);
+  }
+
+  @override
+  void didUpdateWidget(covariant PropertyInput oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_focusNode.hasFocus) {
+       // Only update text from outside if not focused, to avoid fighting the user
+       // Check if value actually changed to avoid cursor jumps if we did solve the focus issue
+       String strVal = widget.value.toString();
+       if (_controller.text != strVal) {
+          // Check for floating point equivalence mostly
+          double? current = double.tryParse(_controller.text);
+          if (current == null || (current - widget.value).abs() > 0.0001) {
+             _controller.text = strVal; 
+          }
+       }
+    }
+  }
+
+  void _onFocusChange() {
+    if (!_focusNode.hasFocus) {
+       // On blur, reset to actual value if invalid? Or just leave it?
+       // Let's reset to ensure consistency
+       _controller.text = widget.value.toString();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return TextFormField(
+      controller: _controller,
+      focusNode: _focusNode,
+      keyboardType: TextInputType.number,
+      style: const TextStyle(fontSize: 11, color: Colors.white),
+      decoration: InputDecoration(
+        labelText: widget.label,
+        labelStyle: const TextStyle(fontSize: 9, color: Colors.white54),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 0),
+        filled: true,
+        fillColor: Colors.black38,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide.none),
+        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: Colors.white12)),
+        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: Colors.cyanAccent)),
+      ),
+      onChanged: (v) {
+        final d = double.tryParse(v);
+        if (d != null) {
+          widget.onChanged(d);
+        }
+      },
+    );
+  }
 }
