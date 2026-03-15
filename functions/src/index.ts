@@ -50,7 +50,7 @@ function getRevenueCatConfig() {
 
 function getOpenAIConfig() {
   const key = process.env.OPENAI_API_KEY || legacyConfig?.openai?.key;
-  const model = process.env.OPENAI_MODEL || legacyConfig?.openai?.model || "o4-mini";
+  const model = process.env.OPENAI_MODEL || legacyConfig?.openai?.model || "gpt-5.4";
   const systemPrompt =
     process.env.OPENAI_SYSTEM_PROMPT || legacyConfig?.openai?.systemprompt || "You are a helpful assistant.";
   if (!key) throw new HttpsError("failed-precondition", "Missing OpenAI API key.");
@@ -1046,11 +1046,11 @@ export const callOpenAI = onCall<CallOpenAIData>(
 
     const { key, model, systemPrompt } = getOpenAIConfig();
 
-    // This deployment is pinned to o4-mini (as per your current code)
-    if ((model || "").toLowerCase() !== "o4-mini") {
+    // This deployment is pinned to gpt-5.4.
+    if ((model || "").toLowerCase() !== "gpt-5.4") {
       throw new HttpsError(
         "failed-precondition",
-        `This deployment is fixed to o4-mini. Current OPENAI_MODEL="${model}". Set OPENAI_MODEL=o4-mini and redeploy.`
+        `This deployment is fixed to gpt-5.4. Current OPENAI_MODEL="${model}". Set OPENAI_MODEL=gpt-5.4 and redeploy.`
       );
     }
 
@@ -1268,7 +1268,7 @@ export const callOpenAI = onCall<CallOpenAIData>(
 
     try {
       const payload: any = {
-        model,                 // "o4-mini"
+        model,                 // "gpt-5.4"
         input: base,
         reasoning: { effort: "high", summary: "auto" },
         tools: [],

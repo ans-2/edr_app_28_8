@@ -479,6 +479,14 @@ class _MapperScreenState extends State<MapperScreen> {
         calibrationPoints.clear();
         _currentTool = mode;
       });
+    } else if (mode == ToolMode.polygon) {
+       // NEW: Auto-select/create Slab
+       final active = _activeGroup;
+       if (active == null || active.type != GroupType.area) {
+           _addNewGroup(GroupType.area); // This will recursively call _setTool(polygon) after setting active group
+           return;
+       }
+       setState(() => _currentTool = mode);
     } else {
       setState(() => _currentTool = mode);
     }
@@ -1474,7 +1482,10 @@ class _MapperScreenState extends State<MapperScreen> {
                   top: _isTopPanelVisible ? 300 : 0, 
                   left: MediaQuery.of(context).size.width / 2 - 25,
                   child: GestureDetector(
-                    onTap: () => setState(() => _isTopPanelVisible = !_isTopPanelVisible),
+                    // onTap: () => setState(() => _isTopPanelVisible = !_isTopPanelVisible),
+                    onTap: () {
+                       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("3D View Coming Soon!"), duration: Duration(milliseconds: 1000)));
+                    },
                     child: Container(
                       width: 50,
                       height: 24,
@@ -1484,11 +1495,7 @@ class _MapperScreenState extends State<MapperScreen> {
                         border: Border.all(color: Colors.grey.shade800),
                         boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 4)],
                       ),
-                      child: Icon(
-                        _isTopPanelVisible ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down, 
-                        color: Colors.white, 
-                        size: 18
-                      ),
+                      child: const Center(child: Text("3D", style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold))),
                     ),
                   ),
                 ),
