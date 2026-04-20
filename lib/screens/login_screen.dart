@@ -261,24 +261,24 @@ class _LoginScreenState extends State<LoginScreen> {
                               ),
                               const SizedBox(height: 20),
 
-                              // // Google
-                              // _SignInButton(
-                              //   onPressed: busy ? null : _handleGoogle,
-                              //   icon: const _CircleGlyph(
-                              //     child: Text(
-                              //       'G',
-                              //       style: TextStyle(
-                              //         fontWeight: FontWeight.w800,
-                              //         fontSize: 16,
-                              //         color: Colors.black,
-                              //       ),
-                              //     ),
-                              //   ),
-                              //   label: 'Continue with Google',
-                              //   background: blue,
-                              //   foreground: Colors.white,
-                              // ),
-                              // const SizedBox(height: 12),
+                              // Google
+                              _SignInButton(
+                                onPressed: busy ? null : _handleGoogle,
+                                icon: const _CircleGlyph(
+                                  child: Text(
+                                    'G',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 16,
+                                      color: Colors.black,
+                                    ),
+                                  ),
+                                ),
+                                label: 'Continue with Google',
+                                background: blue,
+                                foreground: Colors.white,
+                              ),
+                              const SizedBox(height: 12),
 
                               // Apple
                               _SignInButton(

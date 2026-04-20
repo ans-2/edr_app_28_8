@@ -18,7 +18,8 @@ class ChatProvider extends ChangeNotifier {
   // UI / local state
   final List<ChatMessage> _messages = [];
   bool _isLoading = false;
-  String? _error;
+  String? _localError;
+  String? _remoteError;
 
   // Local counters (UI-only)
   int _userMessageCount = 0;
@@ -36,6 +37,7 @@ class ChatProvider extends ChangeNotifier {
   bool _hasFileUploaded = false; // Checks if current chat has a file
 
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _messagesSub;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _chatSub;
 
   // ===== Getters =====
   List<ChatMessage> get messages => _messages;
@@ -44,7 +46,7 @@ class ChatProvider extends ChangeNotifier {
       _messages.where((m) => !m.isUserMessage).toList(growable: false);
 
   bool get isLoading => _isLoading;
-  String? get error => _error;
+  String? get error => _localError ?? _remoteError;
   bool get hasFileUploaded => _hasFileUploaded; // Expose state
 
   int get userMessageCount => _userMessageCount;
@@ -57,8 +59,28 @@ class ChatProvider extends ChangeNotifier {
 
   // ===== Error helper =====
   void setError(String? message) {
-    _error = message;
+    _localError = message;
     notifyListeners();
+  }
+
+  void _setRemoteError(String? message) {
+    _remoteError =
+        (message != null && message.trim().isNotEmpty) ? message : null;
+  }
+
+  void _clearErrors() {
+    _localError = null;
+    _remoteError = null;
+  }
+
+  bool _isBusyStatus(String? status) {
+    switch ((status ?? '').trim().toLowerCase()) {
+      case 'queued':
+      case 'running':
+        return true;
+      default:
+        return false;
+    }
   }
 
   // ===== Firestore wiring =====
@@ -98,29 +120,33 @@ class ChatProvider extends ChangeNotifier {
   Future<void> selectChat(String chatId) async {
     _assertReady();
     _currentChatId = chatId;
-    
+    _clearErrors();
+    _isLoading = false;
+
     // Check if this chat already has a file (async)
     _hasFileUploaded = await hasExistingFileInChat();
-    // notifyListeners(); // will be called below
 
     // Cancel previous stream, clear local list
+    await _chatSub?.cancel();
     await _messagesSub?.cancel();
     _messages.clear();
     notifyListeners();
+
+    _chatSub = _chatService!.chatStream(chatId).listen((snap) {
+      final data = snap.data();
+      _isLoading = _isBusyStatus(data?['aiStatus'] as String?);
+      _setRemoteError(data?['lastAiError'] as String?);
+      notifyListeners();
+    }, onError: (e) {
+      setError(_friendlyError(e));
+    });
 
     _messagesSub = _chatService!.messagesStream(chatId).listen((snap) {
       _messages
         ..clear()
         ..addAll(
           snap.docs.map((d) {
-            final data = d.data();
-            return ChatMessage(
-              text: (data['text'] as String?) ?? '',
-              isUserMessage: (data['isUser'] as bool?) ?? false,
-              id: d.id, // ← store Firestore id so we can rate this message
-              // 'positive' | 'negative' | null
-              feedback: data['feedback'] as String?,
-            );
+            return ChatMessage.fromFirestore(d.id, d.data());
           }),
         );
       notifyListeners();
@@ -161,7 +187,8 @@ class ChatProvider extends ChangeNotifier {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF1F1F1F),
-        title: const Text('One file per plan', style: TextStyle(color: Colors.white)),
+        title: const Text('One file per plan',
+            style: TextStyle(color: Colors.white)),
         content: const Text(
           'This plan already has a file attached. '
           'To upload another file, please start a new plan.',
@@ -252,7 +279,7 @@ class ChatProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  // ===== Multi-turn send: quota-enforced write → callOpenAI with HISTORY → persist assistant =====
+  // ===== Server-owned send: callable writes the turn, backend trigger writes the assistant =====
   Future<void> sendMessage(
     String text, {
     // legacy single-file path (still supported)
@@ -262,18 +289,15 @@ class ChatProvider extends ChangeNotifier {
     List<Map<String, String>> files = const [],
     int filesCount = 0, // optional override for usage (else uses files.length)
     String? relevantPages, // kept for future metadata usage
-    String? slabPages,     // kept for future metadata usage
+    String? slabPages, // kept for future metadata usage
   }) async {
-    setError(null);
+    _clearErrors();
     _assertReady();
 
     if (_currentChatId == null) {
       final id = await FunctionsService().createChat(title: 'New plan');
       await selectChat(id);
     }
-
-    // Local-only UI counters
-    _userMessageCount++;
 
     // Determine actual files list we’ll send to server
     final List<Map<String, String>> filesPayload = [...files];
@@ -289,7 +313,8 @@ class ChatProvider extends ChangeNotifier {
 
     // ❗ Enforce "one file per plan" at SEND TIME (no silent trimming).
     if (filesPayload.length > 1) {
-      setError('Only one file per plan is allowed. Please keep a single file before sending.');
+      setError(
+          'Only one file per plan is allowed. Please keep a single file before sending.');
       notifyListeners();
       return;
     }
@@ -298,19 +323,20 @@ class ChatProvider extends ChangeNotifier {
     if (filesPayload.isNotEmpty) {
       final existsRemotely = await hasExistingFileInChat();
       if (existsRemotely) {
-        setError('This plan already has a file attached. Start a new plan to attach a different file.');
+        setError(
+            'This plan already has a file attached. Start a new plan to attach a different file.');
         notifyListeners();
         return;
       }
     }
 
     // Update local counter for UI (only if we are proceeding to send)
+    _userMessageCount++;
     _fileUploadCount += filesPayload.length;
 
     _isLoading = true;
     notifyListeners();
 
-    // ---- 1) Server-side quota & write user message ----
     try {
       final effectiveFilesCount =
           (filesCount > 0) ? filesCount : filesPayload.length;
@@ -319,70 +345,14 @@ class ChatProvider extends ChangeNotifier {
         chatId: _currentChatId!,
         text: text,
         filesCount: effectiveFilesCount,
+        files: filesPayload,
       );
-      
-      // Update local state if we successfully sent files
+
       if (effectiveFilesCount > 0) {
         _hasFileUploaded = true;
       }
-
-    } on FirebaseFunctionsException catch (e) {
-      setError(_friendlyError(e));
-      _isLoading = false;
-      notifyListeners();
-      return;
     } catch (e) {
       setError(_friendlyError(e));
-      _isLoading = false;
-      notifyListeners();
-      return;
-    }
-
-    // ---- 2) Build multi-turn dialog for the model (recent history + new user turn) ----
-    List<Map<String, dynamic>> buildDialogueWithHistory(String newestUserText) {
-      // Take current streamed history, append the just-sent user message locally,
-      // then keep the last N turns (messages, not turns) to stay concise.
-      const int maxHistoryMessages = 14; // tweak as needed
-      final List<ChatMessage> history = List<ChatMessage>.from(_messages);
-      history.add(ChatMessage(text: newestUserText, isUserMessage: true));
-
-      // Keep only the tail
-      final start = history.length > maxHistoryMessages
-          ? history.length - maxHistoryMessages
-          : 0;
-      final recent = history.sublist(start);
-
-      // Map to Responses-style roles
-      return recent.map((m) {
-        final role = m.isUserMessage ? 'user' : 'assistant';
-        return {'role': role, 'content': m.text};
-      }).toList();
-    }
-
-    // ---- 3) Get AI response with multi-turn context, then persist assistant message ----
-    try {
-      final payloadMessages = buildDialogueWithHistory(text);
-
-      final aiText = await FunctionsService().callOpenAI(
-        messages: payloadMessages,
-        chatId: _currentChatId!,
-        files: filesPayload, // server will also re-attach prior chat files
-      );
-
-      if (aiText.trim().isEmpty) {
-        setError('The assistant returned an empty response. Please try again.');
-        _isLoading = false;
-        notifyListeners();
-        return;
-      }
-
-      await FunctionsService().addAssistantMessage(
-        chatId: _currentChatId!,
-        text: aiText,
-      );
-    } catch (e) {
-      setError(_friendlyError(e));
-    } finally {
       _isLoading = false;
       notifyListeners();
     }
@@ -391,19 +361,25 @@ class ChatProvider extends ChangeNotifier {
   /// Maps technical errors to user-friendly messages
   String _friendlyError(dynamic e) {
     if (e is FirebaseFunctionsException) {
+      final message = (e.message ?? '').toLowerCase();
       switch (e.code) {
         case 'resource-exhausted':
           return 'You have reached your period limit. Please upgrade your plan.';
         case 'failed-precondition':
-          return 'Billing issue detected. Please check your account.';
+          if (message.contains('billing issue')) {
+            return 'Billing issue detected. Please check your account.';
+          }
+          return e.message ?? 'This request could not be completed.';
         case 'unauthenticated':
-           return 'Your session has expired. Please sign in again.';
+          return 'Your session has expired. Please sign in again.';
         case 'already-exists':
           return 'This plan already has a file attached. Please start a new plan.';
         case 'not-found':
           return 'Requested resource was not found.';
+        case 'aborted':
+          return 'This plan is already generating a response. Please wait for it to finish.';
         case 'deadline-exceeded':
-          return 'The request timed out. Please check your connection.';
+          return 'The model took too long to respond. Please try again.';
         case 'unavailable':
           return 'Service is temporarily unavailable. Please try again later.';
         default:
@@ -417,13 +393,15 @@ class ChatProvider extends ChangeNotifier {
       }
       return e.message ?? 'A database error occurred.';
     }
-    
+
     // Generic catch-all
     final s = e.toString().toLowerCase();
-    if (s.contains('network') || s.contains('connection') || s.contains('socket')) {
+    if (s.contains('network') ||
+        s.contains('connection') ||
+        s.contains('socket')) {
       return 'Network error. Please check your internet connection.';
     }
-    
+
     // Log real error to console for debugging if needed
     debugPrint('ChatProvider Error: $e');
     return 'Something went wrong. Please try again.';
@@ -473,7 +451,8 @@ class ChatProvider extends ChangeNotifier {
   /// Clears only local UI state (cloud history stays in Firestore).
   void clearChat() {
     _messages.clear();
-    _error = null;
+    _clearErrors();
+    _isLoading = false;
     _uploadedFileName = null;
     _uploadedFileBytes = null;
     _userMessageCount = 0;
@@ -483,6 +462,7 @@ class ChatProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    _chatSub?.cancel();
     _messagesSub?.cancel();
     super.dispose();
   }

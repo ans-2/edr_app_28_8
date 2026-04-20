@@ -19,6 +19,10 @@ class ChatService {
     return _chats.orderBy('updatedAt', descending: true).snapshots();
   }
 
+  Stream<DocumentSnapshot<Map<String, dynamic>>> chatStream(String chatId) {
+    return _chats.doc(chatId).snapshots();
+  }
+
   Stream<QuerySnapshot<Map<String, dynamic>>> messagesStream(String chatId) {
     return _chats
         .doc(chatId)

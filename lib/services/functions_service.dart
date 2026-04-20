@@ -45,14 +45,24 @@ class FunctionsService {
     required String chatId,
     required String text,
     int filesCount = 0,
+    List<Map<String, String>> files = const [],
   }) async {
     await _ensureAuthFresh();
-    final callable = _fx.httpsCallable('sendMessage');
-    final res = await callable.call(<String, dynamic>{
+    final callable = _fx.httpsCallable(
+      'sendMessage',
+      options: HttpsCallableOptions(
+        timeout: const Duration(seconds: 300),
+      ),
+    );
+    final payload = <String, dynamic>{
       'chatId': chatId,
       'text': text,
       'filesCount': filesCount,
-    });
+    };
+    if (files.isNotEmpty) {
+      payload['files'] = files;
+    }
+    final res = await callable.call(payload);
     return Map<String, dynamic>.from(res.data as Map);
   }
 
@@ -84,7 +94,7 @@ class FunctionsService {
     final callable = _fx.httpsCallable(
       'callOpenAI',
       options: HttpsCallableOptions(
-        timeout: const Duration(seconds: 230), // must be < server’s 240s
+        timeout: const Duration(seconds: 530),
       ),
     );
     final payload = <String, dynamic>{
@@ -177,7 +187,7 @@ class FunctionsService {
   ///                     store subscription (user can manage in App Store).
   ///                     Default false (we’ll still not cancel via server
   ///                     unless your backend explicitly supports it).
-  Future<void> deleteAccount({ bool keepSubscription = true }) async {
+  Future<void> deleteAccount({bool keepSubscription = true}) async {
     await _ensureAuthFresh();
     final callable = _fx.httpsCallable(
       'deleteAccount',

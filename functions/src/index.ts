@@ -1,6 +1,7 @@
 // functions/src/index.ts
 import * as admin from "firebase-admin";
 import { onCall, HttpsError, CallableRequest, onRequest } from "firebase-functions/v2/https";
+import { onDocumentCreated } from "firebase-functions/v2/firestore";
 import { logger } from "firebase-functions/v2";
 import * as crypto from "crypto";
 
@@ -23,6 +24,18 @@ const db = admin.firestore();
 /* ------------------------------------------------------------------ */
 type Tier = "free" | "plus" | "pro";
 const TIER_RANK: Record<Tier, number> = { free: 0, pro: 1, plus: 2 }; // Plus > Pro > Free
+type Role = "system" | "user" | "assistant";
+type ChatAiStatus = "idle" | "queued" | "running" | "failed";
+type RunStatus = "running" | "completed" | "failed";
+type UploadedClientFile = { filename: string; base64: string };
+type StoredChatFile = {
+  fileNo: number;
+  fileId: string;
+  bytesLength: number;
+  storagePath: string;
+  filename: string;
+  contentType: string;
+};
 
 /* ------------------------------------------------------------------ */
 /* Config                                                              */
@@ -115,6 +128,356 @@ function contentTypeFromFilename(name: string): string {
     md: "text/markdown",
   };
   return map[ext] || "application/octet-stream";
+}
+
+function isBusyAiStatus(value: unknown): boolean {
+  const status = (value || "").toString().trim().toLowerCase();
+  return status === "queued" || status === "running";
+}
+
+function normalizeIncomingMessages(
+  messages: Array<{ role: Role; content: string }> | undefined,
+  userPrompt: unknown
+): Array<{ role: Role; content: string }> {
+  const incoming: Array<{ role: Role; content: string }> = [];
+
+  if (Array.isArray(messages) && messages.length > 0) {
+    for (const m of messages) {
+      if (m && typeof m.role === "string" && typeof m.content === "string") {
+        const role = (m.role as string).toLowerCase() as Role;
+        if (role === "user" || role === "assistant") {
+          incoming.push({ role, content: m.content });
+        }
+      }
+    }
+  }
+
+  if (typeof userPrompt === "string" && userPrompt.trim().length > 0) {
+    incoming.push({ role: "user", content: userPrompt.trim() });
+  }
+
+  return incoming;
+}
+
+async function persistAndUploadFile(
+  uid: string,
+  chatId: string,
+  f: UploadedClientFile,
+  fileNo: number,
+  key: string
+): Promise<StoredChatFile> {
+  const safeName = sanitizeFilename(f.filename || `file-${fileNo}`);
+  const contentType = contentTypeFromFilename(safeName);
+  const bytes = Buffer.from(f.base64, "base64");
+
+  const storagePath = `uploads/${uid}/chats/${chatId}/${fileNo}/${safeName}`;
+  const bucket = admin.storage().bucket();
+  await bucket.file(storagePath).save(bytes, {
+    resumable: false,
+    contentType,
+    metadata: {
+      metadata: { uid, chatId, fileNo: String(fileNo), filename: safeName },
+      cacheControl: "private, max-age=0, no-transform",
+    },
+  });
+
+  const form = new FormData();
+  form.append("purpose", "assistants");
+  const blob = new Blob([bytes]);
+  form.append("file", blob, safeName);
+
+  const r = await fetch("https://api.openai.com/v1/files", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}` },
+    body: form as any,
+  });
+  if (!r.ok) {
+    const t = await r.text().catch(() => "");
+    throw new HttpsError("internal", `OpenAI files upload failed (${r.status}): ${t.slice(0, 1000)}`);
+  }
+
+  const j = await r.json();
+  const fid = (j?.id || "").toString();
+  if (!fid) throw new HttpsError("internal", "OpenAI files upload returned no file id.");
+
+  return { fileNo, fileId: fid, bytesLength: bytes.length, storagePath, filename: safeName, contentType };
+}
+
+async function cleanupUploadedFiles(uploaded: StoredChatFile[]): Promise<void> {
+  if (uploaded.length === 0) return;
+  const bucket = admin.storage().bucket();
+  await Promise.all(
+    uploaded.map(async (file) => {
+      try {
+        await bucket.file(file.storagePath).delete({ ignoreNotFound: true });
+      } catch (e) {
+        logger.warn("[cleanupUploadedFiles] Failed to delete storage object", {
+          storagePath: file.storagePath,
+          error: (e as any)?.message || String(e),
+        });
+      }
+    })
+  );
+}
+
+async function uploadFilesForChat(
+  uid: string,
+  chatId: string,
+  files: UploadedClientFile[],
+  reservedStart: number,
+  key: string
+): Promise<StoredChatFile[]> {
+  if (files.length === 0) return [];
+
+  const uploaded: StoredChatFile[] = [];
+  try {
+    for (let i = 0; i < files.length; i++) {
+      uploaded.push(await persistAndUploadFile(uid, chatId, files[i], reservedStart + i, key));
+    }
+    return uploaded;
+  } catch (e) {
+    await cleanupUploadedFiles(uploaded);
+    if (e instanceof HttpsError) throw e;
+    throw new HttpsError("internal", `File persistence/upload failed: ${(e as any)?.message || String(e)}`);
+  }
+}
+
+async function indexUploadedFiles(
+  uid: string,
+  chatId: string,
+  uploaded: StoredChatFile[]
+): Promise<void> {
+  if (uploaded.length === 0) return;
+
+  const batch = db.batch();
+  for (const file of uploaded) {
+    const fRef = db
+      .collection("users").doc(uid)
+      .collection("chats").doc(chatId)
+      .collection("files").doc(String(file.fileNo));
+
+    batch.set(
+      fRef,
+      {
+        fileNo: file.fileNo,
+        filename: file.filename,
+        contentType: file.contentType,
+        size: file.bytesLength,
+        storagePath: file.storagePath,
+        openaiFileId: file.fileId,
+        uploadedAt: admin.firestore.FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+  }
+
+  const metaRef = db
+    .collection("users").doc(uid)
+    .collection("chats").doc(chatId)
+    .collection("meta").doc("files");
+
+  batch.set(
+    metaRef,
+    {
+      lastUploadedAt: admin.firestore.FieldValue.serverTimestamp(),
+      lastFileIds: uploaded.map((file) => file.fileId),
+    },
+    { merge: true }
+  );
+
+  await batch.commit();
+}
+
+async function loadChatTurns(
+  uid: string,
+  chatId: string | null,
+  incoming: Array<{ role: Role; content: string }>
+): Promise<Array<{ role: Role; content: string }>> {
+  if (!chatId) return incoming;
+
+  const msgsSnap = await db
+    .collection("users").doc(uid)
+    .collection("chats").doc(chatId)
+    .collection("messages")
+    .orderBy("createdAt", "asc")
+    .limitToLast(30)
+    .get();
+
+  return msgsSnap.docs.map((d: FirebaseFirestore.QueryDocumentSnapshot) => {
+    const m = d.data() as any;
+    return {
+      role: (m.isUser ? "user" : "assistant") as Role,
+      content: (m.text || "").toString(),
+    };
+  });
+}
+
+async function loadPersistentFileIds(uid: string, chatId: string | null): Promise<string[]> {
+  if (!chatId) return [];
+
+  const filesSnap = await db
+    .collection("users").doc(uid)
+    .collection("chats").doc(chatId)
+    .collection("files")
+    .get();
+
+  return filesSnap.docs
+    .map((d: FirebaseFirestore.QueryDocumentSnapshot) => {
+      const fid = d.get("openaiFileId") as string | undefined;
+      return fid ? String(fid) : "";
+    })
+    .filter((s: string) => !!s);
+}
+
+function extractResponsesText(data: any): string {
+  if (typeof data?.output_text === "string" && data.output_text.trim()) {
+    return data.output_text.trim();
+  }
+  const firstMsg = Array.isArray(data?.output) ? data.output.find((x: any) => x?.type === "message") : null;
+  const parts = Array.isArray(firstMsg?.content) ? firstMsg.content : [];
+  const texts = parts
+    .map((c: any) => c?.text || c?.output_text || c?.input_text)
+    .filter((t: any) => typeof t === "string" && t.trim().length > 0);
+  return texts.join("\n").trim();
+}
+
+async function requestOpenAIResponse(args: {
+  uid: string;
+  chatId?: string | null;
+  incoming?: Array<{ role: Role; content: string }>;
+  clientFiles?: UploadedClientFile[];
+  reservedFileStart?: number | null;
+  logTag: string;
+}): Promise<{ ok: true; text: string; model: string }> {
+  const { key, model, systemPrompt } = getOpenAIConfig();
+  const chatId = (args.chatId || "").toString().trim() || null;
+  const incoming = args.incoming ?? [];
+  const clientFiles = args.clientFiles ?? [];
+
+  if ((model || "").toLowerCase() !== "gpt-5.4") {
+    throw new HttpsError(
+      "failed-precondition",
+      `This deployment is fixed to gpt-5.4. Current OPENAI_MODEL="${model}". Set OPENAI_MODEL=gpt-5.4 and redeploy.`
+    );
+  }
+
+  if (clientFiles.length > 0 && !chatId) {
+    throw new HttpsError("invalid-argument", "chatId is required when uploading files.");
+  }
+
+  let uploadedNow: StoredChatFile[] = [];
+  if (clientFiles.length > 0) {
+    if (!Number.isFinite(args.reservedFileStart) || Number(args.reservedFileStart) <= 0) {
+      throw new HttpsError("internal", "Missing reserved file numbers for uploaded files.");
+    }
+    uploadedNow = await uploadFilesForChat(args.uid, chatId!, clientFiles, Number(args.reservedFileStart), key);
+    await indexUploadedFiles(args.uid, chatId!, uploadedNow);
+  }
+
+  const turns = await loadChatTurns(args.uid, chatId, incoming);
+  const allFileIds = Array.from(
+    new Set<string>([
+      ...(await loadPersistentFileIds(args.uid, chatId)),
+      ...uploadedNow.map((u) => u.fileId),
+    ])
+  );
+
+  const toContentPart = (role: Role, text: string) => {
+    return { type: role === "assistant" ? "output_text" : "input_text", text };
+  };
+
+  const base: any[] = [
+    { role: "developer", content: [{ type: "input_text", text: systemPrompt }] },
+    ...turns.map((m) => ({
+      role: m.role,
+      content: [toContentPart(m.role, m.content)],
+    })),
+  ];
+
+  if (allFileIds.length > 0) {
+    for (let i = base.length - 1; i >= 0; i--) {
+      if (base[i]?.role === "user") {
+        const arr = Array.isArray(base[i].content) ? base[i].content : (base[i].content = []);
+        for (const fid of allFileIds) {
+          arr.push({ type: "input_file", file_id: fid });
+        }
+        break;
+      }
+    }
+  }
+
+  try {
+    const payload: any = {
+      model,
+      input: base,
+      reasoning: { effort: "high", summary: "auto" },
+      tools: [],
+      store: true,
+      include: ["reasoning.encrypted_content", "web_search_call.action.sources"],
+    };
+
+    const resp = await fetch("https://api.openai.com/v1/responses", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+
+    const bodyText = await resp.text().catch(() => "");
+    if (!resp.ok) {
+      logger.error(`[${args.logTag}] OpenAI error`, {
+        status: resp.status,
+        statusText: resp.statusText,
+        body: bodyText.slice(0, 1500),
+        uid: args.uid,
+        chatId,
+      });
+
+      const message = bodyText || `${resp.status} ${resp.statusText}`;
+      let code: HttpsErrorCodeLite = "unknown";
+      if (resp.status === 401 || resp.status === 403) code = "permission-denied";
+      else if (resp.status === 404 || /model.*not.*found/i.test(message)) code = "failed-precondition";
+      else if (resp.status === 429) code = "resource-exhausted";
+      else if (resp.status >= 400 && resp.status < 500) code = "invalid-argument";
+
+      throw new HttpsError(code, `OpenAI ${resp.status}: ${message.slice(0, 1500)}`);
+    }
+
+    const data = bodyText ? JSON.parse(bodyText) : {};
+    const text = extractResponsesText(data);
+    if (!text) throw new HttpsError("internal", "No content returned from OpenAI (responses).");
+
+    return { ok: true, text, model };
+  } catch (e: any) {
+    logger.error(`[${args.logTag}] Failed`, {
+      uid: args.uid,
+      chatId,
+      error: e?.message || String(e),
+    });
+    if (e instanceof HttpsError) throw e;
+    throw new HttpsError("internal", `OpenAI call failed: ${e?.message || String(e)}`);
+  }
+}
+
+function toUserSafeAiError(error: unknown): string {
+  if (error instanceof HttpsError) {
+    switch (error.code) {
+      case "resource-exhausted":
+        return "The assistant is rate limited right now. Please try again.";
+      case "deadline-exceeded":
+        return "The model took too long to respond. Please try again.";
+      case "failed-precondition":
+        if ((error.message || "").toLowerCase().includes("billing issue")) {
+          return "Billing issue detected. Please check your account.";
+        }
+        return "The assistant could not complete this request. Please try again.";
+      case "invalid-argument":
+        return "The request could not be processed. Please review the input and try again.";
+      default:
+        return "The assistant failed to complete this request. Please try again.";
+    }
+  }
+
+  return "The assistant failed to complete this request. Please try again.";
 }
 
 /* ------------------------------------------------------------------ */
@@ -607,6 +970,12 @@ export const createChat = onCall<CreateChatData>(
         chatNo,
         title,
         lastMessage: "",
+        aiStatus: "idle" as ChatAiStatus,
+        activeTurn: null,
+        activeUserMessageId: null,
+        lastAiError: null,
+        aiStartedAt: null,
+        aiFinishedAt: null,
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       });
@@ -622,7 +991,12 @@ export const createChat = onCall<CreateChatData>(
   }
 );
 
-type SendMessageData = { chatId?: string; text?: string; filesCount?: number };
+type SendMessageData = {
+  chatId?: string;
+  text?: string;
+  filesCount?: number;
+  files?: UploadedClientFile[];
+};
 type SendMessageResult = {
   ok: true;
   messageId: string;
@@ -632,7 +1006,7 @@ type SendMessageResult = {
 };
 
 export const sendMessage = onCall<SendMessageData>(
-  { region: "us-central1" },
+  { region: "us-central1", timeoutSeconds: 300, memory: "512MiB" },
   async (request: CallableRequest<SendMessageData>): Promise<SendMessageResult> => {
     const uid = request.auth?.uid;
     if (!uid) throw new HttpsError("unauthenticated", "Sign-in required");
@@ -640,81 +1014,202 @@ export const sendMessage = onCall<SendMessageData>(
     const chatId = request.data?.chatId;
     const textRaw = request.data?.text;
     const text = (textRaw ?? "").toString().trim();
-    const filesCount = Number.isFinite(request.data?.filesCount)
+    const requestedFilesCount = Number.isFinite(request.data?.filesCount)
       ? Math.max(0, Math.floor(request.data!.filesCount!))
       : 0;
+    const clientFiles = Array.isArray(request.data?.files)
+      ? request.data!.files!.filter((f) => !!f && typeof f.filename === "string" && typeof f.base64 === "string")
+      : [];
+    const filesCount = clientFiles.length > 0 ? clientFiles.length : requestedFilesCount;
 
     if (!chatId || text.length === 0) {
       throw new HttpsError("invalid-argument", "chatId and non-empty text are required");
+    }
+    if (requestedFilesCount > 0 && clientFiles.length !== requestedFilesCount) {
+      throw new HttpsError("invalid-argument", "Attached files did not upload correctly. Please try again.");
+    }
+    if (clientFiles.length > 1) {
+      throw new HttpsError("invalid-argument", "Only one file per plan is allowed.");
     }
 
     const uRef = db.collection("users").doc(uid);
     const chatRef = uRef.collection("chats").doc(chatId);
     const msgsRef = chatRef.collection("messages");
+    const newMsgRef = msgsRef.doc();
+    const { key } = getOpenAIConfig();
 
     await ensureUser(uid);
+    if (clientFiles.length > 0) {
+      const existingFiles = await chatRef.collection("files").limit(1).get();
+      if (!existingFiles.empty) {
+        throw new HttpsError("already-exists", "This plan already has a file attached.");
+      }
+    }
 
-    return db.runTransaction(async (tx) => {
+    const prepared = await db.runTransaction(async (tx) => {
       const userDoc = await tx.get(uRef);
       const userData = userDoc.data() || {};
-      const plan: Tier = ((userData["plan"] as string) || "free").trim().toLowerCase() as Tier;
+      const chatSnap = await tx.get(chatRef);
+      if (!chatSnap.exists) {
+        throw new HttpsError("not-found", "Chat not found");
+      }
+      if (isBusyAiStatus(chatSnap.get("aiStatus"))) {
+        throw new HttpsError("aborted", "This plan is already generating a response. Please wait for it to finish.");
+      }
 
-      // Block on billing issue for paid plans
+      const plan: Tier = ((userData["plan"] as string) || "free").trim().toLowerCase() as Tier;
       const billingIssue = !!(userData["planDetails"]?.billingIssue);
       if (plan !== "free" && billingIssue) {
         throw new HttpsError("failed-precondition", "Billing issue detected. Please update your payment method.");
       }
 
-      // Limits
-      const { messages: msgLimit, files: fileLimit } = await getEffectiveLimits(uid, tx);
-
-      const usage = (userData["usage"] as any) || {};
-      const messagesUsed = Number(usage.messages || 0);
-      const uploadsUsed  = Number(usage.uploads  || 0);
-
-      if (msgLimit > 0 && messagesUsed + 1 > msgLimit) {
-        throw new HttpsError("resource-exhausted", "Message quota exceeded for your current period.");
-      }
-      if (fileLimit > 0 && uploadsUsed + filesCount > fileLimit) {
-        throw new HttpsError("resource-exhausted", "Upload quota exceeded for your current period.");
-      }
-
-      // Allocate turn number atomically for this chat
       const countersRef = chatRef.collection("meta").doc("counters");
       const cSnap = await tx.get(countersRef);
       const nextTurn = Number(cSnap.get("nextTurn") || 1);
-      tx.set(countersRef, { nextTurn: nextTurn + 1 }, { merge: true });
-      const turn = nextTurn;
+      const nextFileNo = Number(cSnap.get("nextFileNo") || 1);
+      const countersUpdate: Record<string, number> = { nextTurn: nextTurn + 1 };
+      if (filesCount > 0) countersUpdate.nextFileNo = nextFileNo + filesCount;
+      tx.set(countersRef, countersUpdate, { merge: true });
 
-      // Write user message with the turn
-      const newMsgRef = msgsRef.doc();
-      tx.set(newMsgRef, {
-        id: newMsgRef.id,
-        text,
-        isUser: true,
-        turn,
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
-
-      // Update chat meta (track pending turn to pair assistant reply)
       tx.set(
         chatRef,
-        { lastMessage: text, updatedAt: admin.firestore.FieldValue.serverTimestamp(), pendingTurn: turn },
+        {
+          aiStatus: "queued" as ChatAiStatus,
+          activeTurn: nextTurn,
+          activeUserMessageId: newMsgRef.id,
+          lastAiError: null,
+          aiStartedAt: null,
+          aiFinishedAt: null,
+          pendingTurn: nextTurn,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        },
         { merge: true }
       );
 
-      // Update usage counters
-      const newMessages = messagesUsed + 1;
-      const newUploads  = uploadsUsed  + filesCount;
-      tx.set(
-        uRef,
-        { usage: { messages: newMessages, uploads: newUploads, total: newMessages + newUploads } },
-        { merge: true }
-      );
-
-      const monthlyLimit = (msgLimit > 0 ? msgLimit : 0) + (fileLimit > 0 ? fileLimit : 0);
-      return { ok: true, messageId: newMsgRef.id, newTotal: newMessages + newUploads, monthlyLimit, turn };
+      return {
+        turn: nextTurn,
+        reservedFileStart: filesCount > 0 ? nextFileNo : null,
+      };
     });
+
+    let uploadedNow: StoredChatFile[] = [];
+    try {
+      if (clientFiles.length > 0) {
+        uploadedNow = await uploadFilesForChat(
+          uid,
+          chatId,
+          clientFiles,
+          Number(prepared.reservedFileStart),
+          key
+        );
+      }
+
+      return await db.runTransaction(async (tx) => {
+        const userDoc = await tx.get(uRef);
+        const userData = userDoc.data() || {};
+        const chatSnap = await tx.get(chatRef);
+        if (!chatSnap.exists) {
+          throw new HttpsError("not-found", "Chat not found");
+        }
+        if (chatSnap.get("activeUserMessageId") !== newMsgRef.id) {
+          throw new HttpsError("aborted", "This plan is no longer ready to send.");
+        }
+
+        const plan: Tier = ((userData["plan"] as string) || "free").trim().toLowerCase() as Tier;
+        const billingIssue = !!(userData["planDetails"]?.billingIssue);
+        if (plan !== "free" && billingIssue) {
+          throw new HttpsError("failed-precondition", "Billing issue detected. Please update your payment method.");
+        }
+
+        const { messages: msgLimit, files: fileLimit } = await getEffectiveLimits(uid, tx);
+        const usage = (userData["usage"] as any) || {};
+        const messagesUsed = Number(usage.messages || 0);
+        const uploadsUsed = Number(usage.uploads || 0);
+
+        if (msgLimit > 0 && messagesUsed + 1 > msgLimit) {
+          throw new HttpsError("resource-exhausted", "Message quota exceeded for your current period.");
+        }
+        if (fileLimit > 0 && uploadsUsed + filesCount > fileLimit) {
+          throw new HttpsError("resource-exhausted", "Upload quota exceeded for your current period.");
+        }
+
+        tx.set(newMsgRef, {
+          id: newMsgRef.id,
+          text,
+          isUser: true,
+          turn: prepared.turn,
+          filesCount,
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+
+        tx.set(
+          chatRef,
+          {
+            lastMessage: text,
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+            pendingTurn: prepared.turn,
+          },
+          { merge: true }
+        );
+
+        for (const file of uploadedNow) {
+          const fRef = chatRef.collection("files").doc(String(file.fileNo));
+          tx.set(
+            fRef,
+            {
+              fileNo: file.fileNo,
+              filename: file.filename,
+              contentType: file.contentType,
+              size: file.bytesLength,
+              storagePath: file.storagePath,
+              openaiFileId: file.fileId,
+              uploadedAt: admin.firestore.FieldValue.serverTimestamp(),
+            },
+            { merge: true }
+          );
+        }
+
+        if (uploadedNow.length > 0) {
+          const metaRef = chatRef.collection("meta").doc("files");
+          tx.set(
+            metaRef,
+            {
+              lastUploadedAt: admin.firestore.FieldValue.serverTimestamp(),
+              lastFileIds: uploadedNow.map((file) => file.fileId),
+            },
+            { merge: true }
+          );
+        }
+
+        const newMessages = messagesUsed + 1;
+        const newUploads = uploadsUsed + filesCount;
+        tx.set(
+          uRef,
+          { usage: { messages: newMessages, uploads: newUploads, total: newMessages + newUploads } },
+          { merge: true }
+        );
+
+        const monthlyLimit = (msgLimit > 0 ? msgLimit : 0) + (fileLimit > 0 ? fileLimit : 0);
+        return { ok: true, messageId: newMsgRef.id, newTotal: newMessages + newUploads, monthlyLimit, turn: prepared.turn };
+      });
+    } catch (e) {
+      await cleanupUploadedFiles(uploadedNow);
+      const userSafeError = toUserSafeAiError(e);
+      await chatRef.set(
+        {
+          aiStatus: "failed" as ChatAiStatus,
+          activeTurn: null,
+          activeUserMessageId: null,
+          lastAiError: userSafeError,
+          aiStartedAt: null,
+          aiFinishedAt: admin.firestore.FieldValue.serverTimestamp(),
+          pendingTurn: admin.firestore.FieldValue.delete(),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+      throw e;
+    }
   }
 );
 
@@ -760,7 +1255,19 @@ export const addAssistantMessage = onCall<AssistantMessageData>(
         feedback: "No Feedback", // ← default for every assistant message
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
       });
-      tx.set(chatRef, { lastMessage: text, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+      tx.set(
+        chatRef,
+        {
+          lastMessage: text,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          aiStatus: "idle" as ChatAiStatus,
+          activeTurn: null,
+          activeUserMessageId: null,
+          lastAiError: null,
+          aiFinishedAt: admin.firestore.FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
 
       return { messageId: newMsgRef.id, turn: turnNo };
     });
@@ -1006,9 +1513,6 @@ export const deleteAccount = onCall<{}>(
 /* ------------------------------------------------------------------ */
 /* OpenAI callable — saves to Storage + indexes in Firestore           */
 /* ------------------------------------------------------------------ */
-type Role = "system" | "user" | "assistant";
-type UploadedClientFile = { filename: string; base64: string };
-
 type CallOpenAIData = {
   messages?: Array<{ role: Role; content: string }>;
   userPrompt?: string;
@@ -1037,51 +1541,188 @@ type HttpsErrorCodeLite =
   | "data-loss"
   | "unauthenticated";
 
-// functions/src/index.ts  — callOpenAI (full function)
+type ChatRunResult = {
+  claimed: boolean;
+  runRef: FirebaseFirestore.DocumentReference;
+  turn: number;
+};
+
+async function claimChatRun(
+  uid: string,
+  chatId: string,
+  messageId: string,
+  turn: number
+): Promise<ChatRunResult> {
+  const chatRef = db.collection("users").doc(uid).collection("chats").doc(chatId);
+  const runRef = chatRef.collection("runs").doc(messageId);
+
+  return db.runTransaction(async (tx) => {
+    const runSnap = await tx.get(runRef);
+    if (runSnap.exists) {
+      const status = (runSnap.get("status") || "").toString().trim().toLowerCase();
+      if (status === "running" || status === "completed" || status === "failed") {
+        return { claimed: false, runRef, turn };
+      }
+    }
+
+    tx.set(
+      runRef,
+      {
+        status: "running" as RunStatus,
+        turn,
+        startedAt: admin.firestore.FieldValue.serverTimestamp(),
+        completedAt: null,
+        error: null,
+      },
+      { merge: true }
+    );
+
+    tx.set(
+      chatRef,
+      {
+        aiStatus: "running" as ChatAiStatus,
+        activeTurn: turn,
+        activeUserMessageId: messageId,
+        lastAiError: null,
+        aiStartedAt: admin.firestore.FieldValue.serverTimestamp(),
+        aiFinishedAt: null,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+
+    return { claimed: true, runRef, turn };
+  });
+}
+
+export const processChatMessage = onDocumentCreated(
+  {
+    region: "us-central1",
+    timeoutSeconds: 540,
+    memory: "1GiB",
+    document: "users/{uid}/chats/{chatId}/messages/{messageId}",
+  },
+  async (event) => {
+    const snap = event.data;
+    if (!snap) return;
+
+    const uid = event.params.uid;
+    const chatId = event.params.chatId;
+    const messageId = event.params.messageId;
+    const data = snap.data() as any;
+
+    if (!data?.isUser) return;
+
+    const turn = Number(data?.turn || 0);
+    if (!Number.isFinite(turn) || turn <= 0) {
+      logger.warn("[processChatMessage] Missing or invalid turn", { uid, chatId, messageId });
+      return;
+    }
+
+    const claim = await claimChatRun(uid, chatId, messageId, turn);
+    if (!claim.claimed) return;
+
+    const chatRef = db.collection("users").doc(uid).collection("chats").doc(chatId);
+
+    try {
+      const result = await requestOpenAIResponse({
+        uid,
+        chatId,
+        incoming: [],
+        logTag: "processChatMessage",
+      });
+
+      await db.runTransaction(async (tx) => {
+        const newMsgRef = chatRef.collection("messages").doc();
+        tx.set(newMsgRef, {
+          id: newMsgRef.id,
+          text: result.text,
+          isUser: false,
+          turn,
+          feedback: "No Feedback",
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+
+        tx.set(
+          chatRef,
+          {
+            lastMessage: result.text,
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+            aiStatus: "idle" as ChatAiStatus,
+            activeTurn: null,
+            activeUserMessageId: null,
+            lastAiError: null,
+            aiFinishedAt: admin.firestore.FieldValue.serverTimestamp(),
+            pendingTurn: admin.firestore.FieldValue.delete(),
+          },
+          { merge: true }
+        );
+
+        tx.set(
+          claim.runRef,
+          {
+            status: "completed" as RunStatus,
+            completedAt: admin.firestore.FieldValue.serverTimestamp(),
+            error: null,
+            assistantMessageId: newMsgRef.id,
+          },
+          { merge: true }
+        );
+      });
+    } catch (error) {
+      logger.error("[processChatMessage] Failed", {
+        uid,
+        chatId,
+        messageId,
+        error: (error as any)?.message || String(error),
+      });
+
+      const userSafeError = toUserSafeAiError(error);
+      await db.runTransaction(async (tx) => {
+        tx.set(
+          chatRef,
+          {
+            aiStatus: "failed" as ChatAiStatus,
+            activeTurn: null,
+            activeUserMessageId: null,
+            lastAiError: userSafeError,
+            aiFinishedAt: admin.firestore.FieldValue.serverTimestamp(),
+            pendingTurn: admin.firestore.FieldValue.delete(),
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          },
+          { merge: true }
+        );
+
+        tx.set(
+          claim.runRef,
+          {
+            status: "failed" as RunStatus,
+            completedAt: admin.firestore.FieldValue.serverTimestamp(),
+            error: userSafeError,
+          },
+          { merge: true }
+        );
+      });
+    }
+  }
+);
+
 export const callOpenAI = onCall<CallOpenAIData>(
-  { region: "us-central1", timeoutSeconds: 240, memory: "512MiB" },
+  { region: "us-central1", timeoutSeconds: 540, memory: "1GiB" },
   async (request: CallableRequest<CallOpenAIData>): Promise<CallOpenAIResult> => {
     const uid = request.auth?.uid;
     if (!uid) throw new HttpsError("unauthenticated", "Sign-in required");
 
-    const { key, model, systemPrompt } = getOpenAIConfig();
-
-    // This deployment is pinned to gpt-5.4.
-    if ((model || "").toLowerCase() !== "gpt-5.4") {
-      throw new HttpsError(
-        "failed-precondition",
-        `This deployment is fixed to gpt-5.4. Current OPENAI_MODEL="${model}". Set OPENAI_MODEL=gpt-5.4 and redeploy.`
-      );
-    }
-
-    // ---- normalize incoming messages (ignore "system" coming from client) ----
-    const incoming: Array<{ role: Role; content: string }> = [];
-    if (Array.isArray(request.data?.messages) && request.data!.messages!.length > 0) {
-      for (const m of request.data!.messages!) {
-        if (m && typeof m.role === "string" && typeof m.content === "string") {
-          const role = (m.role as string).toLowerCase() as Role;
-          if (role === "user" || role === "assistant") {
-            incoming.push({ role, content: m.content });
-          }
-        }
-      }
-    }
-    const userPrompt = (request.data as any)?.userPrompt;
-    if (typeof userPrompt === "string" && userPrompt.trim().length > 0) {
-      incoming.push({ role: "user", content: userPrompt.trim() });
-    }
+    const incoming = normalizeIncomingMessages(request.data?.messages, request.data?.userPrompt);
     if (incoming.length === 0 && !request.data?.chatId) {
       throw new HttpsError("invalid-argument", "Provide messages[] or userPrompt.");
     }
 
-    // ---- OPTIONAL: files uploaded this turn (PDFs/images) ----
-    const clientFiles = Array.isArray(request.data?.files) ? request.data!.files! : [];
+    const clientFiles = Array.isArray(request.data?.files)
+      ? request.data!.files!.filter((f) => !!f && typeof f.filename === "string" && typeof f.base64 === "string")
+      : [];
     const chatId = (request.data?.chatId || "").toString().trim() || null;
-    if (clientFiles.length > 0 && !chatId) {
-      throw new HttpsError("invalid-argument", "chatId is required when uploading files.");
-    }
 
-    // Reserve file numbers for this turn (so fileNo is stable)
     let reservedStart: number | null = null;
     if (chatId && clientFiles.length > 0) {
       reservedStart = await db.runTransaction(async (tx) => {
@@ -1094,224 +1735,13 @@ export const callOpenAI = onCall<CallOpenAIData>(
       });
     }
 
-    // Helper: upload a single file to Storage and to OpenAI Files API
-    async function persistAndUploadFile(
-      f: UploadedClientFile,
-      fileNo: number
-    ): Promise<{ fileId: string; bytesLength: number; storagePath: string; filename: string; contentType: string }> {
-      const safeName = sanitizeFilename(f.filename || `file-${fileNo}`);
-      const contentType = contentTypeFromFilename(safeName);
-      const bytes = Buffer.from(f.base64, "base64");
-
-      // 1) Firebase Storage (for your records)
-      const storagePath = `uploads/${uid}/chats/${chatId}/${fileNo}/${safeName}`;
-      const bucket = admin.storage().bucket();
-      await bucket.file(storagePath).save(bytes, {
-        resumable: false,
-        contentType,
-        metadata: {
-          metadata: { uid, chatId: chatId!, fileNo: String(fileNo), filename: safeName },
-          cacheControl: "private, max-age=0, no-transform",
-        },
-      });
-
-      // 2) OpenAI Files API
-      const form = new FormData();
-      form.append("purpose", "assistants");
-      const blob = new Blob([bytes]);
-      form.append("file", blob, safeName);
-
-      const r = await fetch("https://api.openai.com/v1/files", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${key}` },
-        body: form as any,
-      });
-      if (!r.ok) {
-        const t = await r.text().catch(() => "");
-        throw new HttpsError("internal", `OpenAI files upload failed (${r.status}): ${t.slice(0, 1000)}`);
-      }
-      const j = await r.json();
-      const fid = (j?.id || "").toString();
-      if (!fid) throw new HttpsError("internal", "OpenAI files upload returned no file id.");
-
-      return { fileId: fid, bytesLength: bytes.length, storagePath, filename: safeName, contentType };
-    }
-
-    // Upload new files (if any) and index them in Firestore
-    let uploadedNow: Array<{ fileId: string; bytesLength: number; storagePath: string; filename: string; contentType: string }> = [];
-    if (clientFiles.length > 0 && chatId && reservedStart != null) {
-      try {
-        for (let i = 0; i < clientFiles.length; i++) {
-          const fileNo = reservedStart + i;
-          const result = await persistAndUploadFile(clientFiles[i], fileNo);
-          uploadedNow.push(result);
-
-          const fRef = db
-            .collection("users").doc(uid)
-            .collection("chats").doc(chatId)
-            .collection("files").doc(String(fileNo));
-
-          await fRef.set(
-            {
-              fileNo,
-              filename: result.filename,
-              contentType: result.contentType,
-              size: result.bytesLength,
-              storagePath: result.storagePath,
-              openaiFileId: result.fileId,
-              uploadedAt: admin.firestore.FieldValue.serverTimestamp(),
-            },
-            { merge: true }
-          );
-        }
-
-        await db
-          .collection("users").doc(uid)
-          .collection("chats").doc(chatId)
-          .collection("meta").doc("files")
-          .set(
-            {
-              lastUploadedAt: admin.firestore.FieldValue.serverTimestamp(),
-              lastFileIds: uploadedNow.map((u) => u.fileId),
-            },
-            { merge: true }
-          );
-      } catch (e: any) {
-        if (e instanceof HttpsError) throw e;
-        throw new HttpsError("internal", `File persistence/upload failed: ${e?.message || String(e)}`);
-      }
-    }
-
-    // ---- Pull full chat context (history) if chatId present ----
-    let history: Array<{ role: Role; content: string }> = [];
-    if (chatId) {
-      const msgsSnap = await db
-        .collection("users").doc(uid)
-        .collection("chats").doc(chatId)
-        .collection("messages")
-        .orderBy("createdAt", "asc")
-        .limitToLast(30)
-        .get();
-
-      history = msgsSnap.docs.map((d: FirebaseFirestore.QueryDocumentSnapshot) => {
-        const m = d.data() as any;
-        return {
-          role: (m.isUser ? "user" : "assistant") as Role,
-          content: (m.text || "").toString(),
-        };
-      });
-    }
-
-    // ---- Collect ALL previously uploaded file_ids for this chat ----
-    let persistentFileIds: string[] = [];
-    if (chatId) {
-      const filesSnap = await db
-        .collection("users").doc(uid)
-        .collection("chats").doc(chatId)
-        .collection("files")
-        .get();
-
-      persistentFileIds = filesSnap.docs
-        .map((d: FirebaseFirestore.QueryDocumentSnapshot) => {
-          const fid = d.get("openaiFileId") as string | undefined;
-          return fid ? String(fid) : "";
-        })
-        .filter((s: string) => !!s);
-    }
-
-    // Merge previously saved + newly uploaded (unique)
-    const allFileIds = Array.from(
-      new Set<string>([ ...persistentFileIds, ...uploadedNow.map((u) => u.fileId) ])
-    );
-
-    // ---- Build Responses API input ----
-    const toContentPart = (role: Role, text: string) => {
-      // Assistant history must be output_text. User/developer are input_text.
-      return { type: role === "assistant" ? "output_text" : "input_text", text };
-    };
-
-    const turns = (history.length > 0 ? history : incoming);
-
-    const base: any[] = [
-      { role: "developer", content: [{ type: "input_text", text: systemPrompt }] },
-      ...turns.map((m) => ({
-        role: m.role, // 'user' | 'assistant'
-        content: [toContentPart(m.role, m.content)],
-      })),
-    ];
-
-    // Attach all files to the MOST RECENT user message in `base`
-    if (allFileIds.length > 0) {
-      for (let i = base.length - 1; i >= 0; i--) {
-        if (base[i]?.role === "user") {
-          const arr = Array.isArray(base[i].content) ? base[i].content : (base[i].content = []);
-          for (const fid of allFileIds) {
-            arr.push({ type: "input_file", file_id: fid });
-          }
-          break;
-        }
-      }
-    }
-
-    // Helper to extract plain text from Responses API result
-    const extractResponsesText = (data: any): string => {
-      if (typeof data?.output_text === "string" && data.output_text.trim()) {
-        return data.output_text.trim();
-      }
-      const firstMsg = Array.isArray(data?.output) ? data.output.find((x: any) => x?.type === "message") : null;
-      const parts = Array.isArray(firstMsg?.content) ? firstMsg.content : [];
-      const texts = parts
-        .map((c: any) => c?.text || c?.output_text || c?.input_text)
-        .filter((t: any) => typeof t === "string" && t.trim().length > 0);
-      return texts.join("\n").trim();
-    };
-
-    try {
-      const payload: any = {
-        model,                 // "gpt-5.4"
-        input: base,
-        reasoning: { effort: "high", summary: "auto" },
-        tools: [],
-        store: true,
-        include: ["reasoning.encrypted_content", "web_search_call.action.sources"],
-        // NOTE: intentionally NO "text: { format: ... }" block
-      };
-
-      const resp = await fetch("https://api.openai.com/v1/responses", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-
-      const bodyText = await resp.text().catch(() => "");
-      if (!resp.ok) {
-        logger.error("[callOpenAI] OpenAI error", {
-          status: resp.status,
-          statusText: resp.statusText,
-          body: bodyText.slice(0, 1500),
-          uid,
-          chatId,
-        });
-
-        const message = bodyText || `${resp.status} ${resp.statusText}`;
-        let code: HttpsErrorCodeLite = "unknown";
-        if (resp.status === 401 || resp.status === 403) code = "permission-denied";
-        else if (resp.status === 404 || /model.*not.*found/i.test(message)) code = "failed-precondition";
-        else if (resp.status === 429) code = "resource-exhausted";
-        else if (resp.status >= 400 && resp.status < 500) code = "invalid-argument";
-
-        throw new HttpsError(code, `OpenAI ${resp.status}: ${message.slice(0, 1500)}`);
-      }
-
-      const data = bodyText ? JSON.parse(bodyText) : {};
-      const text = extractResponsesText(data);
-      if (!text) throw new HttpsError("internal", "No content returned from OpenAI (responses).");
-
-      return { ok: true, text, model };
-    } catch (e: any) {
-      logger.error("[callOpenAI] Failed", { uid, chatId, error: e?.message || String(e) });
-      if (e instanceof HttpsError) throw e;
-      throw new HttpsError("internal", `OpenAI call failed: ${e?.message || String(e)}`);
-    }
+    return requestOpenAIResponse({
+      uid,
+      chatId,
+      incoming,
+      clientFiles,
+      reservedFileStart: reservedStart,
+      logTag: "callOpenAI",
+    });
   }
 );
