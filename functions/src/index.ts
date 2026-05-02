@@ -4,13 +4,6 @@ import { onCall, HttpsError, CallableRequest, onRequest } from "firebase-functio
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
 import { logger } from "firebase-functions/v2";
 import * as crypto from "crypto";
-import OpenAI, {
-  APIConnectionError,
-  APIConnectionTimeoutError,
-  APIError as OpenAIAPIError,
-  APIUserAbortError,
-  RateLimitError,
-} from "openai";
 
 /* ------------------------------------------------------------------ */
 /* Legacy config support (optional)                                    */
@@ -43,7 +36,6 @@ type StoredChatFile = {
   filename: string;
   contentType: string;
 };
-const OPENAI_STREAM_TIMEOUT_MS = 500_000;
 
 /* ------------------------------------------------------------------ */
 /* Config                                                              */
@@ -349,63 +341,6 @@ function extractResponsesText(data: any): string {
   return texts.join("\n").trim();
 }
 
-function mapOpenAIErrorStatusToHttpsCode(status: number | undefined, message: string): HttpsErrorCodeLite {
-  if (status === 401 || status === 403) return "permission-denied";
-  if (status === 404 || /model.*not.*found/i.test(message)) return "failed-precondition";
-  if (status === 429) return "resource-exhausted";
-  if (typeof status === "number" && status >= 500) return "unavailable";
-  if (typeof status === "number" && status >= 400) return "invalid-argument";
-  return "unknown";
-}
-
-function truncateLogValue(value: unknown, max = 1500): string {
-  if (typeof value !== "string") return "";
-  return value.length > max ? value.slice(0, max) : value;
-}
-
-function toOpenAITransportHttpsError(
-  error: unknown,
-  context: {
-    timedOut: boolean;
-    durationMs: number;
-    partialTextLength: number;
-  }
-): HttpsError {
-  if (error instanceof HttpsError) return error;
-
-  if (context.timedOut || error instanceof APIConnectionTimeoutError) {
-    return new HttpsError(
-      "deadline-exceeded",
-      `OpenAI streaming request timed out after ${context.durationMs}ms.`
-    );
-  }
-
-  if (error instanceof RateLimitError) {
-    return new HttpsError("resource-exhausted", error.message || "OpenAI rate limit exceeded.");
-  }
-
-  if (error instanceof APIUserAbortError) {
-    return new HttpsError("cancelled", error.message || "OpenAI streaming request was aborted.");
-  }
-
-  if (error instanceof APIConnectionError) {
-    const causeMessage = truncateLogValue((error as any)?.cause?.message);
-    const message = truncateLogValue(error.message || causeMessage || "OpenAI connection failed.");
-    return new HttpsError("unavailable", message || "OpenAI connection failed.");
-  }
-
-  if (error instanceof OpenAIAPIError) {
-    const status = error.status;
-    const message = truncateLogValue(error.message || JSON.stringify(error.error || {}));
-    return new HttpsError(mapOpenAIErrorStatusToHttpsCode(status, message), message || "OpenAI request failed.");
-  }
-
-  return new HttpsError(
-    "internal",
-    truncateLogValue((error as any)?.message || String(error) || "OpenAI request failed.")
-  );
-}
-
 async function requestOpenAIResponse(args: {
   uid: string;
   chatId?: string | null;
@@ -471,93 +406,55 @@ async function requestOpenAIResponse(args: {
     }
   }
 
-  const startedAt = Date.now();
-  let timedOut = false;
-  let responseId = "";
-  let partialTextLength = 0;
-  let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
-
   try {
-    const client = new OpenAI({
-      apiKey: key,
-      timeout: OPENAI_STREAM_TIMEOUT_MS,
-      maxRetries: 0,
-    });
     const payload: any = {
       model,
       input: base,
       reasoning: { effort: "high", summary: "auto" },
       tools: [],
       store: true,
+      include: ["reasoning.encrypted_content", "web_search_call.action.sources"],
     };
-    const textParts: string[] = [];
-    const abortController = new AbortController();
-    timeoutHandle = setTimeout(() => {
-      timedOut = true;
-      abortController.abort();
-    }, OPENAI_STREAM_TIMEOUT_MS);
 
-    const stream = client.responses.stream(payload, { signal: abortController.signal });
-    stream.on("event", (event: any) => {
-      const maybeResponseId = event?.response?.id;
-      if (!responseId && typeof maybeResponseId === "string" && maybeResponseId.trim()) {
-        responseId = maybeResponseId.trim();
-      }
-    });
-    stream.on("response.output_text.delta", (event: any) => {
-      const delta = typeof event?.delta === "string" ? event.delta : "";
-      if (delta) {
-        textParts.push(delta);
-        partialTextLength += delta.length;
-      }
+    const resp = await fetch("https://api.openai.com/v1/responses", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
     });
 
-    const finalResponse = await stream.finalResponse();
+    const bodyText = await resp.text().catch(() => "");
+    if (!resp.ok) {
+      logger.error(`[${args.logTag}] OpenAI error`, {
+        status: resp.status,
+        statusText: resp.statusText,
+        body: bodyText.slice(0, 1500),
+        uid: args.uid,
+        chatId,
+      });
 
-    if (!responseId && typeof finalResponse?.id === "string") {
-      responseId = finalResponse.id;
+      const message = bodyText || `${resp.status} ${resp.statusText}`;
+      let code: HttpsErrorCodeLite = "unknown";
+      if (resp.status === 401 || resp.status === 403) code = "permission-denied";
+      else if (resp.status === 404 || /model.*not.*found/i.test(message)) code = "failed-precondition";
+      else if (resp.status === 429) code = "resource-exhausted";
+      else if (resp.status >= 400 && resp.status < 500) code = "invalid-argument";
+
+      throw new HttpsError(code, `OpenAI ${resp.status}: ${message.slice(0, 1500)}`);
     }
 
-    const streamedText = textParts.join("").trim();
-    const text = streamedText || extractResponsesText(finalResponse);
+    const data = bodyText ? JSON.parse(bodyText) : {};
+    const text = extractResponsesText(data);
     if (!text) throw new HttpsError("internal", "No content returned from OpenAI (responses).");
-
-    logger.info(`[${args.logTag}] OpenAI stream completed`, {
-      uid: args.uid,
-      chatId,
-      responseId: responseId || null,
-      durationMs: Date.now() - startedAt,
-      streamedTextLength: streamedText.length,
-      finalTextLength: text.length,
-    });
 
     return { ok: true, text, model };
   } catch (e: any) {
-    const durationMs = Date.now() - startedAt;
-    const normalizedError = toOpenAITransportHttpsError(e, {
-      timedOut,
-      durationMs,
-      partialTextLength,
-    });
     logger.error(`[${args.logTag}] Failed`, {
       uid: args.uid,
       chatId,
-      responseId: responseId || null,
-      timedOut,
-      durationMs,
-      partialTextLength,
-      errorName: e?.name || null,
       error: e?.message || String(e),
-      errorCode: e?.code || null,
-      errorStatus: e?.status || null,
-      errorType: e?.type || null,
-      causeName: e?.cause?.name || null,
-      causeMessage: truncateLogValue(e?.cause?.message),
-      normalizedCode: normalizedError.code,
     });
-    throw normalizedError;
-  } finally {
-    if (timeoutHandle) clearTimeout(timeoutHandle);
+    if (e instanceof HttpsError) throw e;
+    throw new HttpsError("internal", `OpenAI call failed: ${e?.message || String(e)}`);
   }
 }
 
@@ -567,9 +464,7 @@ function toUserSafeAiError(error: unknown): string {
       case "resource-exhausted":
         return "The assistant is rate limited right now. Please try again.";
       case "deadline-exceeded":
-        return "The model took too long to finish on the server. Please try again.";
-      case "unavailable":
-        return "The assistant connection was interrupted. Please try again.";
+        return "The model took too long to respond. Please try again.";
       case "failed-precondition":
         if ((error.message || "").toLowerCase().includes("billing issue")) {
           return "Billing issue detected. Please check your account.";
